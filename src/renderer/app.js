@@ -12,6 +12,139 @@ function esc(s) {
   }[c]));
 }
 
+// Renders a small, safe subset of Markdown (headers, bold/italic, inline
+// code, fenced code blocks, links, lists, blockquotes) to HTML. The
+// Marketplace's "content" field comes from a third-party feed
+// (awesome-light.garado.dev — see marketplace.js), so the raw text is
+// escaped with esc() FIRST and all HTML below is built only from that
+// escaped text — none of the markdown syntax characters esc() touches
+// (*, _, #, [, ], etc.), so it's still safe to pattern-match on afterwards,
+// but any literal "<script>" etc. in the source is inert entities by the
+// time it gets here.
+function renderMarkdownInline(escapedText) {
+  let s = escapedText;
+  s = s.replace(
+    /`([^`]+)`/g,
+    '<code style="background:rgba(255,255,255,0.08);border-radius:4px;padding:1px 5px;font-family:ui-monospace,monospace;font-size:0.9em">$1</code>'
+  );
+  s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  s = s.replace(/__([^_]+)__/g, "<strong>$1</strong>");
+  s = s.replace(/\*([^*]+)\*/g, "<em>$1</em>");
+  s = s.replace(/(^|[^\w])_([^_]+)_(?!\w)/g, "$1<em>$2</em>");
+  s = s.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_match, text, url) => {
+    // Only allow http(s)/mailto links — anything else (e.g. "javascript:",
+    // which survives esc() as literal text since ":" isn't escaped) renders
+    // as plain text instead of a clickable link.
+    if (!/^(https?:|mailto:)/i.test(url)) return text;
+    return `<span data-action="openRepoUrl" data-url="${url}" style="color:#fff;cursor:pointer;text-decoration:underline">${text}</span>`;
+  });
+  return s;
+}
+
+function renderMarkdown(md) {
+  if (!md) return "";
+  const lines = esc(md).replace(/\r\n?/g, "\n").split("\n");
+  let html = "";
+  let listType = null; // "ul" | "ol" | null
+  let paragraphLines = [];
+
+  const flushParagraph = () => {
+    if (paragraphLines.length) {
+      html += `<p style="margin:0 0 12px">${renderMarkdownInline(paragraphLines.join("<br>"))}</p>`;
+      paragraphLines = [];
+    }
+  };
+  const closeList = () => {
+    if (listType) {
+      html += `</${listType}>`;
+      listType = null;
+    }
+  };
+
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+
+    if (/^```/.test(line)) {
+      flushParagraph();
+      closeList();
+      const codeLines = [];
+      i++;
+      while (i < lines.length && !/^```/.test(lines[i])) {
+        codeLines.push(lines[i]);
+        i++;
+      }
+      i++; // skip the closing fence (or run off the end if it's unterminated)
+      html += `<pre style="background:rgba(255,255,255,0.06);border-radius:8px;padding:12px 14px;overflow-x:auto;margin:0 0 12px"><code style="font-family:ui-monospace,monospace;font-size:13px;color:rgba(255,255,255,0.8)">${codeLines.join(
+        "\n"
+      )}</code></pre>`;
+      continue;
+    }
+
+    const heading = line.match(/^(#{1,6})\s+(.*)$/);
+    if (heading) {
+      flushParagraph();
+      closeList();
+      const level = heading[1].length;
+      const size = { 1: 22, 2: 19, 3: 17, 4: 15, 5: 14, 6: 14 }[level];
+      html += `<div style="font-size:${size}px;font-weight:600;color:#fff;margin:0 0 8px">${renderMarkdownInline(heading[2])}</div>`;
+      i++;
+      continue;
+    }
+
+    if (/^\s*$/.test(line)) {
+      flushParagraph();
+      closeList();
+      i++;
+      continue;
+    }
+
+    const bullet = line.match(/^\s*[-*+]\s+(.*)$/);
+    if (bullet) {
+      flushParagraph();
+      if (listType !== "ul") {
+        closeList();
+        html += `<ul style="margin:0 0 12px;padding-left:20px">`;
+        listType = "ul";
+      }
+      html += `<li style="margin-bottom:4px">${renderMarkdownInline(bullet[1])}</li>`;
+      i++;
+      continue;
+    }
+
+    const ordered = line.match(/^\s*\d+[.)]\s+(.*)$/);
+    if (ordered) {
+      flushParagraph();
+      if (listType !== "ol") {
+        closeList();
+        html += `<ol style="margin:0 0 12px;padding-left:20px">`;
+        listType = "ol";
+      }
+      html += `<li style="margin-bottom:4px">${renderMarkdownInline(ordered[1])}</li>`;
+      i++;
+      continue;
+    }
+
+    const quote = line.match(/^\s*&gt;\s?(.*)$/);
+    if (quote) {
+      flushParagraph();
+      closeList();
+      html += `<div style="border-left:2px solid rgba(255,255,255,0.25);padding-left:12px;color:rgba(255,255,255,0.5);margin:0 0 12px">${renderMarkdownInline(
+        quote[1]
+      )}</div>`;
+      i++;
+      continue;
+    }
+
+    closeList();
+    paragraphLines.push(line);
+    i++;
+  }
+  flushParagraph();
+  closeList();
+  return html;
+}
+
 function initial(name) {
   return (name || "?").trim().charAt(0).toUpperCase() || "?";
 }
@@ -1765,7 +1898,7 @@ function renderMarketplaceDetail({ standalone }) {
         : ""
     }
     <div style="padding:20px 48px 60px;max-width:760px">
-      <div style="font-size:14px;color:rgba(255,255,255,0.65);line-height:1.6;white-space:pre-line;margin-bottom:20px">${esc(a.content || a.description)}</div>
+      <div style="font-size:14px;color:rgba(255,255,255,0.65);line-height:1.6;margin-bottom:20px">${renderMarkdown(a.content || a.description)}</div>
       ${
         installed && trackedRepo
           ? `<div data-action="selectRepo" data-id="${esc(trackedRepo.id)}" style="font-size:12px;color:rgba(255,255,255,0.4);cursor:pointer;text-decoration:underline;margin-bottom:24px;display:inline-block">View in Installed →</div>`
