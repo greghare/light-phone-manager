@@ -1325,6 +1325,61 @@ function registerIpc() {
     send("toast", { message: "Note deleted" });
   });
 
+  ipcMain.handle("contacts:list", async () => {
+    const selector = lightDeviceSelector();
+    return lightLib.contactsList(selector);
+  });
+
+  ipcMain.handle("contacts:add", async (_evt, { firstName, lastName, number }) => {
+    const selector = lightDeviceSelector();
+    const contact = await lightLib.contactsAdd(firstName, lastName || null, number, selector);
+    send("toast", { message: "Contact added" });
+    return contact;
+  });
+
+  ipcMain.handle("contacts:update", async (_evt, { contactId, firstName, lastName, number }) => {
+    const selector = lightDeviceSelector();
+    return lightLib.contactsUpdate(contactId, { firstName, lastName, number }, selector);
+  });
+
+  ipcMain.handle("contacts:remove", async (_evt, contactId) => {
+    const selector = lightDeviceSelector();
+    await lightLib.contactsDelete(contactId, selector);
+    send("toast", { message: "Contact deleted" });
+  });
+
+  // Picks the .vcf itself (rather than taking a path from the renderer,
+  // which can't see the real filesystem — see index.html's CSP) then
+  // re-lists contacts so the caller gets back the merged, post-import set
+  // in one round trip instead of a bare "N imported" count it would have to
+  // turn into a second contacts:list call anyway.
+  ipcMain.handle("contacts:import", async () => {
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: "Import contacts from a vCard file",
+      filters: [{ name: "vCard", extensions: ["vcf"] }],
+      properties: ["openFile"],
+    });
+    if (result.canceled || !result.filePaths[0]) return null;
+    const selector = lightDeviceSelector();
+    const info = await lightLib.contactsImport(result.filePaths[0], selector);
+    const contacts = await lightLib.contactsList(selector);
+    send("toast", { message: `Imported ${info.contactCount} contact${info.contactCount === 1 ? "" : "s"}` });
+    return contacts;
+  });
+
+  ipcMain.handle("contacts:export", async () => {
+    const result = await dialog.showSaveDialog(mainWindow, {
+      title: "Export contacts to a vCard file",
+      defaultPath: "contacts.vcf",
+      filters: [{ name: "vCard", extensions: ["vcf"] }],
+    });
+    if (result.canceled || !result.filePath) return null;
+    const selector = lightDeviceSelector();
+    const info = await lightLib.contactsExport(result.filePath, selector);
+    send("toast", { message: `Exported ${info.contactCount} contact${info.contactCount === 1 ? "" : "s"}` });
+    return info;
+  });
+
   ipcMain.handle("lightos:list", async () => {
     const selector = lightDeviceSelector();
     return lightLib.toolsList(selector);

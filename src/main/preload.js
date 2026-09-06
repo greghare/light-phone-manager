@@ -70,6 +70,13 @@ contextBridge.exposeInMainWorld("api", {
   notesUpdate: (noteId, { title, content }) => ipcRenderer.invoke("notes:update", { noteId, title, content }),
   notesRemove: (noteId) => ipcRenderer.invoke("notes:remove", noteId),
 
+  contactsList: () => ipcRenderer.invoke("contacts:list"),
+  contactsAdd: (firstName, lastName, number) => ipcRenderer.invoke("contacts:add", { firstName, lastName, number }),
+  contactsUpdate: (contactId, { firstName, lastName, number }) => ipcRenderer.invoke("contacts:update", { contactId, firstName, lastName, number }),
+  contactsRemove: (contactId) => ipcRenderer.invoke("contacts:remove", contactId),
+  contactsImport: () => ipcRenderer.invoke("contacts:import"),
+  contactsExport: () => ipcRenderer.invoke("contacts:export"),
+
   lightOsList: () => ipcRenderer.invoke("lightos:list"),
   lightOsInstall: (id) => ipcRenderer.invoke("lightos:install", id),
   lightOsUninstall: (id) => ipcRenderer.invoke("lightos:uninstall", id),

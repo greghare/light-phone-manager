@@ -304,6 +304,19 @@ const state = {
   noteBusy: {}, // id -> bool (deleting)
   noteContextMenu: null, // { x, y, noteId }
 
+  contacts: [], // [{ id, firstName, lastName, number }]
+  contactsLoading: false,
+  contactsQuery: "",
+  selectedContactId: null, // a real contact's id, or NEW_CONTACT_ID for an unsaved draft (see actions.addContact)
+  contactDetail: null, // last-saved-state of the open contact: { id, firstName, lastName, number }
+  contactEditFirstName: "", // live-edited copies bound to the fields —
+  contactEditLastName: "", // diffed against contactDetail to tell whether Save has anything to do
+  contactEditNumber: "",
+  contactSaving: false,
+  contactBusy: {}, // id -> bool (deleting)
+  contactImportBusy: false,
+  contactExportBusy: false,
+
   lightOsTools: [], // [{ id, title, installed }]
   lightOsLoading: false,
   selectedLightOsId: null,
@@ -515,6 +528,11 @@ function renderSidebar() {
     <div data-action="openNotes" style="display:flex;align-items:center;justify-content:space-between;padding:6px 22px;cursor:pointer">
       <span style="font-size:15px;font-weight:700;color:${state.section === "notes" ? "#fff" : "rgba(255,255,255,0.55)"};text-decoration:${state.section === "notes" ? "underline" : "none"}">Notes</span>
       <span style="font-size:12px;color:rgba(255,255,255,0.3)">${state.notes.length}</span>
+    </div>
+    <div style="font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:rgba(255,255,255,0.3);padding:0 22px;margin:28px 0 12px">Contacts</div>
+    <div data-action="openContacts" style="display:flex;align-items:center;justify-content:space-between;padding:6px 22px;cursor:pointer">
+      <span style="font-size:15px;font-weight:700;color:${state.section === "contacts" ? "#fff" : "rgba(255,255,255,0.55)"};text-decoration:${state.section === "contacts" ? "underline" : "none"}">Contacts</span>
+      <span style="font-size:12px;color:rgba(255,255,255,0.3)">${state.contacts.length}</span>
     </div>
 
     <div style="flex:1"></div>
@@ -978,6 +996,168 @@ function renderNoteContextMenu() {
   </div>`;
 }
 
+// Sentinel selectedContactId for a contact that only exists in the renderer
+// so far — same idea as NEW_NOTE_ID above: "+" opens one of these instead of
+// calling contactsAdd immediately, so nothing's created on the account until
+// Save is actually clicked.
+const NEW_CONTACT_ID = "__new_contact__";
+
+function contactDisplayName(c) {
+  return [c.firstName, c.lastName].filter((s) => s && s.trim()).join(" ").trim();
+}
+
+function contactIsDirty() {
+  const c = state.contactDetail;
+  if (!c) return false;
+  if (c.id === NEW_CONTACT_ID) return true;
+  return (
+    state.contactEditFirstName.trim() !== (c.firstName || "") ||
+    state.contactEditLastName.trim() !== (c.lastName || "") ||
+    state.contactEditNumber.trim() !== (c.number || "")
+  );
+}
+
+function renderContactRow(c) {
+  const name = contactDisplayName(c) || "Unnamed contact";
+  const rowBg = c.id === state.selectedContactId ? "rgba(255,255,255,0.08)" : "transparent";
+  return `
+  <div data-action="selectContact" data-id="${esc(c.id)}" style="display:flex;align-items:center;gap:12px;padding:11px 14px;margin:0 10px 2px;border-radius:12px;cursor:pointer;background:${rowBg}">
+    ${avatar({ name }, 36)}
+    <div style="flex:1;min-width:0">
+      <div style="font-size:15px;font-weight:700;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(name)}</div>
+      <div style="font-size:12px;color:rgba(255,255,255,0.4);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:3px">${esc(c.number || "")}</div>
+    </div>
+  </div>`;
+}
+
+// Matches by display name or number — the number check strips everything
+// but digits from both the query and the contact's number first, so a
+// search like "555 1234" or "(555)" still matches "+15551234" regardless of
+// how either side is punctuated/spaced.
+function filteredContacts() {
+  const q = state.contactsQuery.trim().toLowerCase();
+  if (!q) return state.contacts;
+  const qDigits = q.replace(/\D/g, "");
+  return state.contacts.filter((c) => {
+    if (contactDisplayName(c).toLowerCase().includes(q)) return true;
+    if (qDigits) return (c.number || "").replace(/\D/g, "").includes(qDigits);
+    return (c.number || "").toLowerCase().includes(q);
+  });
+}
+
+// Shared by the initial render and patchContactsResults (the live-typing
+// path — see the `input` listener), same reasoning as
+// renderMarketplaceResultsBody.
+function renderContactsResultsBody(list) {
+  if (state.contactsLoading) return `<div style="padding:12px 24px;font-size:13px;color:rgba(255,255,255,0.4)">Loading…</div>`;
+  if (list.length === 0) {
+    return `<div style="padding:40px 20px;text-align:center;font-size:13px;color:rgba(255,255,255,0.35)">${
+      state.contacts.length === 0 ? "No contacts yet" : "No contacts found"
+    }</div>`;
+  }
+  return list.map(renderContactRow).join("");
+}
+
+function patchContactsResults() {
+  const el = document.querySelector('[data-role="contactsResults"]');
+  if (!el) return false;
+  el.innerHTML = renderContactsResultsBody(filteredContacts());
+  return true;
+}
+
+function renderContactsListPane() {
+  const contacts = state.contacts;
+  const list = filteredContacts();
+  return `
+  <div data-scroll-key="contacts-list" style="width:350px;flex-shrink:0;display:flex;flex-direction:column;overflow-y:auto">
+    <div style="padding:22px 24px 14px;flex-shrink:0">
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:14px">
+        <div style="font-size:32px;font-weight:500;color:#fff;letter-spacing:-0.01em">Contacts</div>
+        <div style="font-size:15px;font-weight:600;color:rgba(255,255,255,0.3)">${contacts.length}</div>
+        <div style="flex:1"></div>
+        ${
+          state.contactImportBusy
+            ? iconSlot({ spinner: true })
+            : iconSlot({ icon: uploadIcon(), title: "Import contacts from a .vcf file", action: "importContacts" })
+        }
+        ${
+          state.contactExportBusy
+            ? iconSlot({ spinner: true })
+            : iconSlot({ icon: downloadIcon(), title: "Export all contacts to a .vcf file", action: "exportContacts", disabled: contacts.length === 0 })
+        }
+        <button data-action="addContact" title="New contact" style="background:#fff;color:#000;border:none;border-radius:8px;width:28px;height:28px;font-size:18px;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;line-height:1;flex-shrink:0;margin-left:6px">+</button>
+      </div>
+      <input data-bind="contactsQuery" data-role="contactsSearchInput" value="${esc(state.contactsQuery)}" placeholder="Search contacts…" style="width:100%;background:transparent;border:none;border-bottom:1px solid rgba(255,255,255,0.2);color:#fff;font-size:15px;padding:6px 0;outline:none">
+    </div>
+    <div data-role="contactsResults">${renderContactsResultsBody(list)}</div>
+  </div>`;
+}
+
+function renderContactDetailPane() {
+  if (!state.selectedContactId || !state.contactDetail) {
+    return `
+    <div style="flex:1;overflow-y:auto;position:relative">
+      <div style="height:100%;display:flex;align-items:center;justify-content:center;color:rgba(255,255,255,0.3);font-size:14px">Select a contact to view it, or create a new one</div>
+    </div>`;
+  }
+  const c = state.contactDetail;
+  const isNew = c.id === NEW_CONTACT_ID;
+  const busy = !!state.contactBusy[c.id];
+  const dirty = contactIsDirty();
+  const saveDisabled = state.contactSaving || !dirty || !state.contactEditFirstName.trim() || !state.contactEditNumber.trim();
+  const field = (label, bind, value, placeholder) => `
+    <div style="margin-bottom:18px">
+      <div style="font-size:11px;font-weight:600;letter-spacing:0.05em;color:rgba(255,255,255,0.35);text-transform:uppercase;margin-bottom:6px">${esc(label)}</div>
+      <input data-bind="${bind}" data-contact-field="${bind}" value="${esc(value)}" placeholder="${esc(placeholder)}" style="width:100%;background:transparent;border:none;border-bottom:1px solid rgba(255,255,255,0.2);color:#fff;font-size:15px;padding:6px 0;outline:none">
+    </div>`;
+  return `
+  <div style="flex:1;overflow-y:auto;position:relative">
+    <div style="padding:22px 48px 60px;max-width:480px">
+      <div style="font-size:32px;font-weight:500;color:#fff;letter-spacing:-0.01em;margin-bottom:20px">${isNew ? "New Contact" : esc(contactDisplayName(c) || "Unnamed contact")}</div>
+      ${field("First name", "contactEditFirstName", state.contactEditFirstName, "First name")}
+      ${field("Last name", "contactEditLastName", state.contactEditLastName, "Last name (optional)")}
+      ${field("Number", "contactEditNumber", state.contactEditNumber, "Phone number")}
+      <div style="display:flex;align-items:center;gap:16px;margin-top:14px">
+        <button data-action="saveContact" ${saveDisabled ? "disabled" : ""} style="background:${saveDisabled ? "rgba(255,255,255,0.1)" : "#fff"};color:${saveDisabled ? "rgba(255,255,255,0.4)" : "#000"};border:none;border-radius:8px;padding:9px 20px;font-size:13px;font-weight:600;cursor:${saveDisabled ? "default" : "pointer"}">${state.contactSaving ? "Saving…" : "Save"}</button>
+        ${
+          isNew
+            ? ""
+            : busy
+            ? `<div style="font-size:11px;font-weight:700;letter-spacing:0.05em;color:rgba(255,255,255,0.3)">DELETING…</div>`
+            : `<div data-action="deleteContact" data-id="${esc(c.id)}" style="font-size:11px;font-weight:700;letter-spacing:0.05em;color:rgba(255,120,110,0.85);cursor:pointer;display:inline-block">DELETE CONTACT</div>`
+        }
+      </div>
+    </div>
+  </div>`;
+}
+
+function renderContactsView() {
+  const light = state.light;
+  let gateMessage = null;
+  let gateColor = "rgba(255,255,255,0.45)";
+  if (light.installed === false) {
+    gateMessage = "The bundled Light CLI is missing or broken. Try reinstalling Light Phone Manager.";
+    gateColor = "#f5a623";
+  } else if (light.loggedIn === null) {
+    gateMessage = "Checking your Light Account…";
+  } else if (!light.loggedIn) {
+    gateMessage = `Sign in to your Light Account in <span data-action="openSettings" style="color:#fff;cursor:pointer;text-decoration:underline">Settings</span> to manage contacts.`;
+  } else if (light.devices.length > 1 && !light.selectedDeviceId) {
+    gateMessage = `Multiple Light devices found on this account — choose one in <span data-action="openSettings" style="color:#fff;cursor:pointer;text-decoration:underline">Settings</span> before managing contacts.`;
+    gateColor = "#f5a623";
+  }
+
+  if (gateMessage) {
+    return `
+    <div style="flex:1;overflow-y:auto">
+      <div style="padding:22px 24px 8px"><div style="font-size:32px;font-weight:500;color:#fff;letter-spacing:-0.01em">Contacts</div></div>
+      <div style="padding:8px 24px 60px;max-width:760px"><div style="font-size:13px;color:${gateColor};line-height:1.6">${gateMessage}</div></div>
+    </div>`;
+  }
+
+  return `${renderContactsListPane()}${renderContactDetailPane()}`;
+}
+
 function currentMediaType() {
   return state.mediaTypes.find((t) => t.key === state.mediaKey) || { key: state.mediaKey, label: "Media", kind: "image" };
 }
@@ -1117,6 +1297,19 @@ function patchNoteSaveButton() {
   const btn = document.querySelector('[data-action="saveNote"]');
   if (!btn || !state.noteDetail) return false;
   const disabled = state.noteDetail.noteType === "audio" || state.noteSaving || !noteIsDirty();
+  btn.disabled = disabled;
+  btn.style.background = disabled ? "rgba(255,255,255,0.1)" : "#fff";
+  btn.style.color = disabled ? "rgba(255,255,255,0.4)" : "#000";
+  btn.style.cursor = disabled ? "default" : "pointer";
+  return true;
+}
+
+// Mirrors renderContactDetailPane's Save button, same reasoning as
+// patchNoteSaveButton above.
+function patchContactSaveButton() {
+  const btn = document.querySelector('[data-action="saveContact"]');
+  if (!btn || !state.contactDetail) return false;
+  const disabled = state.contactSaving || !contactIsDirty() || !state.contactEditFirstName.trim() || !state.contactEditNumber.trim();
   btn.disabled = disabled;
   btn.style.background = disabled ? "rgba(255,255,255,0.1)" : "#fff";
   btn.style.color = disabled ? "rgba(255,255,255,0.4)" : "#000";
@@ -1448,6 +1641,10 @@ function stopIcon() {
 
 function uploadIcon() {
   return `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>`;
+}
+
+function downloadIcon() {
+  return `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>`;
 }
 
 function restoreIcon() {
@@ -2207,6 +2404,8 @@ function render() {
           ? renderPodcastsView()
           : state.section === "notes"
           ? renderNotesView()
+          : state.section === "contacts"
+          ? renderContactsView()
           : state.section === "lightos"
           ? `${renderLightOsList()}${renderLightOsDetail()}`
           : state.section === "marketplace"
@@ -2571,6 +2770,119 @@ const actions = {
   closeNoteContextMenu() {
     setState({ noteContextMenu: null });
   },
+  openContacts() {
+    setState({ section: "contacts" });
+    refreshContacts();
+  },
+  // Opens a draft that only exists in the renderer — nothing is created on
+  // the account until Save is clicked (see NEW_CONTACT_ID), same as addNote.
+  addContact() {
+    setState({
+      selectedContactId: NEW_CONTACT_ID,
+      contactDetail: { id: NEW_CONTACT_ID, firstName: "", lastName: "", number: "" },
+      contactEditFirstName: "",
+      contactEditLastName: "",
+      contactEditNumber: "",
+    });
+  },
+  // Unlike selectNote, this needs no round trip — contacts:list already
+  // returns every field for every contact (see light.js's contactsList), so
+  // the row clicked already has everything the detail pane needs.
+  selectContact(ds) {
+    if (state.selectedContactId === ds.id) return;
+    const c = state.contacts.find((x) => x.id === ds.id);
+    if (!c) return;
+    setState({
+      selectedContactId: c.id,
+      contactDetail: c,
+      contactEditFirstName: c.firstName || "",
+      contactEditLastName: c.lastName || "",
+      contactEditNumber: c.number || "",
+    });
+  },
+  async saveContact() {
+    const c = state.contactDetail;
+    if (!c || state.contactSaving || !contactIsDirty()) return;
+    const firstName = state.contactEditFirstName.trim();
+    const lastName = state.contactEditLastName.trim();
+    const number = state.contactEditNumber.trim();
+    if (!firstName || !number) return;
+    setState({ contactSaving: true });
+    try {
+      const saved =
+        c.id === NEW_CONTACT_ID
+          ? await window.api.contactsAdd(firstName, lastName, number)
+          : await window.api.contactsUpdate(c.id, { firstName, lastName, number });
+      const stillSelected = state.selectedContactId === c.id;
+      setState({
+        // The save itself always went through — only the fields reflecting
+        // what's on screen right now are conditional on not having navigated
+        // away to a different contact in the meantime.
+        ...(stillSelected
+          ? { selectedContactId: saved.id, contactDetail: saved, contactEditFirstName: saved.firstName, contactEditLastName: saved.lastName, contactEditNumber: saved.number }
+          : {}),
+        contactSaving: false,
+        contacts: (c.id === NEW_CONTACT_ID ? [...state.contacts, saved] : state.contacts.map((x) => (x.id === c.id ? saved : x))).sort((a, b) =>
+          contactDisplayName(a).localeCompare(contactDisplayName(b), undefined, { sensitivity: "base" })
+        ),
+      });
+    } catch (err) {
+      setState({ contactSaving: false });
+      showToast(err.message || "Couldn't save that contact");
+    }
+  },
+  deleteContact(ds) {
+    const contact = state.contacts.find((c) => c.id === ds.id) || state.contactDetail;
+    openConfirm({
+      message: `Delete ${(contact && contactDisplayName(contact)) || "this contact"}? This can't be undone.`,
+      confirmLabel: "Delete",
+      danger: true,
+      run: () => actions.performDeleteContact(ds),
+    });
+  },
+  async performDeleteContact(ds) {
+    setState({ contactBusy: { ...state.contactBusy, [ds.id]: true } });
+    try {
+      await window.api.contactsRemove(ds.id);
+      const wasSelected = state.selectedContactId === ds.id;
+      setState({
+        contacts: state.contacts.filter((c) => c.id !== ds.id),
+        contactBusy: { ...state.contactBusy, [ds.id]: false },
+        ...(wasSelected ? { selectedContactId: null, contactDetail: null, contactEditFirstName: "", contactEditLastName: "", contactEditNumber: "" } : {}),
+      });
+    } catch (err) {
+      showToast(err.message || "Couldn't delete that contact");
+      setState({ contactBusy: { ...state.contactBusy, [ds.id]: false } });
+    }
+  },
+  // The file picker (and the toast reporting how many contacts came in) both
+  // live in the main process — see contacts:import in main.js — since the
+  // renderer can't see the real filesystem (index.html's CSP) or resolve a
+  // dropped <input type=file>'s path to anything `light contacts import`
+  // could read. A null result just means the dialog was canceled.
+  async importContacts() {
+    if (state.contactImportBusy) return;
+    setState({ contactImportBusy: true });
+    try {
+      const contacts = await window.api.contactsImport();
+      if (contacts) setState({ contacts });
+    } catch (err) {
+      showToast(err.message || "Couldn't import that file");
+    } finally {
+      setState({ contactImportBusy: false });
+    }
+  },
+  async exportContacts() {
+    if (state.contactExportBusy || state.contacts.length === 0) return;
+    setState({ contactExportBusy: true });
+    try {
+      await window.api.contactsExport();
+    } catch (err) {
+      showToast(err.message || "Couldn't export contacts");
+    } finally {
+      setState({ contactExportBusy: false });
+    }
+  },
   async submitLightLogin() {
     const email = state.lightEmail.trim();
     const password = state.lightPassword;
@@ -2585,6 +2897,7 @@ const actions = {
         showToast("Signed in to Light Account");
         refreshPodcasts();
         refreshNotes();
+        refreshContacts();
       }
     } catch (err) {
       setState({ lightPassword: "", lightLoginBusy: false, lightLoginError: err.message || "Sign in failed" });
@@ -2599,6 +2912,7 @@ const actions = {
       showToast("Device selected");
       refreshPodcasts();
       refreshNotes();
+      refreshContacts();
     } catch (err) {
       setState({ lightDeviceSelectBusy: false });
       showToast(err.message || "Couldn't select that device");
@@ -2609,7 +2923,18 @@ const actions = {
     setState({ lightLogoutBusy: true });
     try {
       const light = await window.api.lightLogout();
-      setState({ light, lightLogoutBusy: false, podcasts: [], notes: [], selectedNoteId: null, noteDetail: null });
+      setState({
+        light,
+        lightLogoutBusy: false,
+        podcasts: [],
+        notes: [],
+        selectedNoteId: null,
+        noteDetail: null,
+        contacts: [],
+        contactsQuery: "",
+        selectedContactId: null,
+        contactDetail: null,
+      });
       showToast("Signed out of Light Account");
     } catch (err) {
       setState({ lightLogoutBusy: false });
@@ -2846,11 +3171,17 @@ const actions = {
       setState({ updateAllRunning: false, activeRepoId: null });
     }
   },
+  // deviceRefresh() alone only covers what pollDevice(force=true) touches
+  // in main.js — the adb-visible stuff (connection info, installed
+  // versions, device app discovery, media backup, OS settings). Whatever's
+  // actually on screen right now might be none of that (Podcasts/Notes/
+  // Contacts/Light OS come from the Light Account, not adb; Marketplace is
+  // its own HTTP catalog) — see refreshCurrentSectionData for the rest.
   async refreshDevice() {
     if (state.deviceRefreshing) return;
     setState({ deviceRefreshing: true });
     try {
-      await window.api.deviceRefresh();
+      await Promise.all([window.api.deviceRefresh(), refreshCurrentSectionData()]);
       showToast("Refreshed");
     } finally {
       setState({ deviceRefreshing: false });
@@ -2997,6 +3328,49 @@ function stopRingtonePlayback() {
   setState({ playingRingtone: null });
 }
 
+// Drives the titlebar Refresh button's "refresh whatever I'm actually
+// looking at" behavior (see actions.refreshDevice) — dispatches on the
+// section (and, for "tools", the repos/installed nav) currently on screen to
+// whichever fetch actually backs that view: a Light Account call for
+// Podcasts/Notes/Contacts/Light OS, GitHub for tracked repos' releases, the
+// Marketplace's own HTTP catalog, or nothing extra for views deviceRefresh()
+// itself already covers (Media, Installed's adb-side version check,
+// Settings' OS toggles).
+function refreshCurrentSectionData() {
+  switch (state.section) {
+    case "tools":
+      return refreshAllRepoReleases();
+    case "podcasts":
+      return refreshPodcasts();
+    case "notes":
+      return refreshNotes();
+    case "contacts":
+      return refreshContacts();
+    case "lightos":
+      return refreshLightOsTools();
+    case "ringtones":
+      return refreshRingtones();
+    case "marketplace":
+      return refreshMarketplace({ force: true });
+    default:
+      return Promise.resolve();
+  }
+}
+
+// repos:list only ever returns whatever releases were cached from the last
+// add/refresh — it never hits GitHub itself on its own. This re-checks every
+// tracked (non-sideloaded) repo's releases in the background; each one's
+// result arrives via the repos:changed broadcast (see onReposChanged) rather
+// than anything returned here, so callers don't need to do anything with
+// the result besides await it finishing.
+async function refreshAllRepoReleases() {
+  await Promise.all(
+    state.repos
+      .filter((r) => !r.sideloaded)
+      .map((r) => window.api.reposRefresh(r.id).catch(() => {}))
+  );
+}
+
 async function refreshRingtones() {
   if (state.device.status !== "connected") return;
   setState({ ringtonesLoading: true });
@@ -3048,9 +3422,12 @@ async function refreshLightOsTools({ silent = false } = {}) {
 // src/main/marketplace.js) — so there's no login gating here, just a normal
 // loading/error/data cycle. Fetched lazily on first visit rather than at
 // boot, since it's a network call to a server this app doesn't otherwise
-// depend on.
-async function refreshMarketplace() {
-  if (state.marketplaceLoaded || state.marketplaceLoading) return;
+// depend on. `force` re-fetches even if already loaded — used by the
+// titlebar Refresh button (see refreshCurrentSectionData) to bypass the
+// "only ever load this once" guard that every other caller wants.
+async function refreshMarketplace({ force = false } = {}) {
+  if (state.marketplaceLoading) return;
+  if (!force && state.marketplaceLoaded) return;
   setState({ marketplaceLoading: true, marketplaceError: null });
   try {
     const marketplaceApps = await window.api.marketplaceList();
@@ -3094,6 +3471,30 @@ async function enrichNotePreviews() {
     setState({ notes: state.notes.map((n) => (previewById.has(n.id) ? { ...n, preview: previewById.get(n.id) } : n)) });
   } catch {
     // Best-effort — the list is already fully usable without previews.
+  }
+}
+
+async function refreshContacts({ silent = false } = {}) {
+  const light = state.light;
+  const canManage = light.loggedIn && (light.devices.length <= 1 || light.selectedDeviceId);
+  if (!canManage) return;
+  if (!silent) setState({ contactsLoading: true });
+  try {
+    const contacts = await window.api.contactsList();
+    // If the contact currently open in the detail pane was deleted
+    // elsewhere (the Light Phone's own Contacts app, another session) since
+    // the last load, it'd otherwise keep showing here even though it just
+    // vanished from the list above it.
+    const openId = state.selectedContactId;
+    const staleSelection = openId && openId !== NEW_CONTACT_ID && !contacts.some((c) => c.id === openId);
+    setState({
+      contacts,
+      ...(staleSelection ? { selectedContactId: null, contactDetail: null, contactEditFirstName: "", contactEditLastName: "", contactEditNumber: "" } : {}),
+    });
+  } catch (err) {
+    if (!silent) showToast(err.message || "Couldn't load contacts");
+  } finally {
+    if (!silent) setState({ contactsLoading: false });
   }
 }
 
@@ -3151,6 +3552,8 @@ document.addEventListener("input", (e) => {
     // replaces the whole app innerHTML), which drops focus mid-typing.
     // Patching just the results container leaves the input alone.
     else if (bind === "marketplaceQuery") patchMarketplaceResults();
+    else if (bind === "contactsQuery") patchContactsResults();
+    else if (bind === "contactEditFirstName" || bind === "contactEditLastName" || bind === "contactEditNumber") patchContactSaveButton();
   }
 });
 
@@ -3176,6 +3579,10 @@ document.addEventListener("keydown", (e) => {
     // is deliberately not handled here — Enter there needs to insert a
     // newline like normal, not trigger a save.
     else if (e.target.dataset.noteField === "title") actions.saveNote();
+    // Every contact field is a single-line <input> (no textarea to worry
+    // about, unlike the note content field above) — Enter saves from any of
+    // the three the same as clicking Save.
+    else if (e.target.dataset.contactField) actions.saveContact();
   }
   if (state.lightbox) {
     if (e.key === "Escape") actions.closeLightbox();
@@ -3282,23 +3689,20 @@ document.addEventListener("dblclick", (e) => {
   });
   applyOsSettings(osSettings);
 
-  // Podcasts/notes/Light OS tools only ever got fetched when their own
-  // sidebar item was clicked, which left the sidebar's counts next to them
-  // reading 0 (their initial state values) until that first visit. Load all
-  // three silently in the background right away instead, same as the repo
-  // refresh below, so the
-  // counts are right from the moment the app opens.
+  // Podcasts/notes/contacts/Light OS tools only ever got fetched when their
+  // own sidebar item was clicked, which left the sidebar's counts next to
+  // them reading 0 (their initial state values) until that first visit. Load
+  // all of them silently in the background right away instead, same as the
+  // repo refresh below, so the counts are right from the moment the app
+  // opens.
   refreshPodcasts({ silent: true });
   refreshNotes({ silent: true });
+  refreshContacts({ silent: true });
   refreshLightOsTools({ silent: true });
 
   // repos:list only returns whatever releases were cached from the last
   // add/refresh — it never hits GitHub itself. Kick off a silent
   // background refresh per tracked repo on boot so "update available"
   // reflects reality without the user having to remove/re-add the repo.
-  repos
-    .filter((r) => !r.sideloaded)
-    .forEach((r) => {
-      window.api.reposRefresh(r.id).catch(() => {});
-    });
+  refreshAllRepoReleases();
 })();

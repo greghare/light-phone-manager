@@ -371,6 +371,68 @@ async function notesDelete(noteId, selector) {
   await runNotesJson([...deviceArgs(selector), "delete", noteId]);
 }
 
+// `light contacts`'s own JSON keys are snake_case dataclass fields
+// (light_api's LightContact) — normalize to camelCase like every other
+// mapper here. `last_name` is the only optional field (the CLI's `--last`
+// has no default besides None).
+function mapContact(c) {
+  return { id: c.id || "", firstName: c.first_name || "", lastName: c.last_name || "", number: c.number || "" };
+}
+
+function contactDisplayName(c) {
+  return [c.firstName, c.lastName].filter(Boolean).join(" ").trim();
+}
+
+// Every field is returned in full by `contacts list` (unlike notesList,
+// there's no separate lightweight-list vs. full-get split for contacts — a
+// contact record is just id/first/last/number, no big lazily-fetched
+// content field), so selecting a row in the UI never needs its own
+// contacts:get round trip. Sorted by display name for a stable, predictable
+// list — the CLI itself returns whatever order the account's own API gives.
+async function contactsList(selector) {
+  const data = await runJson([...deviceArgs(selector), "contacts", "list"]);
+  return data.map(mapContact).sort((a, b) => contactDisplayName(a).localeCompare(contactDisplayName(b), undefined, { sensitivity: "base" }));
+}
+
+async function contactsAdd(firstName, lastName, number, selector) {
+  const args = [...deviceArgs(selector), "contacts", "add", "--first", firstName, "--num", number, "--yes"];
+  if (lastName) args.push("--last", lastName);
+  const data = await runJson(args);
+  return mapContact(data);
+}
+
+// `first_name`/`last_name`/`number` are each independently optional at the
+// CLI layer (only the ones passed get changed — see cli.py's contacts_update,
+// which merges onto the existing record before calling the API's
+// full-replace update_contact), same as notesUpdate above.
+async function contactsUpdate(contactId, { firstName, lastName, number } = {}, selector) {
+  const args = [...deviceArgs(selector), "contacts", "update", contactId, "--yes"];
+  if (firstName != null) args.push("--first", firstName);
+  if (lastName != null) args.push("--last", lastName);
+  if (number != null) args.push("--num", number);
+  const data = await runJson(args);
+  return mapContact(data);
+}
+
+async function contactsDelete(contactId, selector) {
+  await runJson([...deviceArgs(selector), "contacts", "delete", contactId, "--yes"]);
+}
+
+// `path` is a local file this app already picked via a save/open dialog (see
+// main.js), so —unlike podcastsDelete/toolsUninstall's stdin-confirm— these
+// pass `--yes` themselves rather than piping "y\n": the confirmation already
+// happened in the UI (or, for import, is exactly what the user meant by
+// choosing the file in the first place).
+async function contactsImport(filePath, selector) {
+  const data = await runJson([...deviceArgs(selector), "contacts", "import", filePath, "--yes"]);
+  return { path: (data && data.path) || filePath, contactCount: (data && data.contact_count) || 0 };
+}
+
+async function contactsExport(filePath, selector) {
+  const data = await runJson([...deviceArgs(selector), "contacts", "export", filePath]);
+  return { savedTo: (data && data.saved_to) || filePath, contactCount: (data && data.contact_count) || 0 };
+}
+
 // Light OS "tools" here means the phone's own built-in apps (Alarm,
 // Calculator, Podcasts, etc.) that can be individually added to or removed
 // from a device — distinct from this app's own "Repos"/"Installed" (which
@@ -411,6 +473,12 @@ module.exports = {
   notesCreate,
   notesUpdate,
   notesDelete,
+  contactsList,
+  contactsAdd,
+  contactsUpdate,
+  contactsDelete,
+  contactsImport,
+  contactsExport,
   toolsList,
   toolsInstall,
   toolsUninstall,
