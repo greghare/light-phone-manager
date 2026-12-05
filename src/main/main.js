@@ -16,6 +16,7 @@ const ffmpegLib = require("./ffmpeg");
 const lightLib = require("./light");
 const applePodcastsLib = require("./applepodcasts");
 const marketplaceLib = require("./marketplace");
+const updaterLib = require("./updater");
 
 const DEVICE_POLL_MS = 2500;
 
@@ -451,7 +452,7 @@ function requireConnectedDevice() {
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1440,
-    height: 900,
+    height: 1000,
     // Below this, the detail panel's fixed-width sidebar + list columns
     // leave too little room for its title row (icon, name, author/repo
     // link, and the uninstall/stop-tracking actions) to lay out without
@@ -491,6 +492,8 @@ function createWindow() {
       pendingDeepLinkUrl = null;
       processDeepLink(url);
     }
+    updaterLib.init(send, () => store.getSettings().skippedUpdateVersion || null);
+    updaterLib.checkOnStartupIfEnabled(store.getSettings().autoUpdateEnabled !== false);
   });
   mainWindow.on("maximize", () => send("window:maximized", true));
   mainWindow.on("unmaximize", () => send("window:maximized", false));
@@ -958,6 +961,42 @@ function registerIpc() {
     return osSettings;
   });
 
+  // Launchers: every installed home-screen app plus which one is the current
+  // default. Labels come from a tracked repo for that package when there is
+  // one, else a tidied-up package name (adb can't cheaply read app labels).
+  async function readLaunchers(serial) {
+    const [list, current] = await Promise.all([adb.listLaunchers(serial), adb.getDefaultLauncher(serial)]);
+    const repos = store.getRepos();
+    const KNOWN = { "com.lightos": "LightOS", "com.android.launcher3": "Android Launcher (Launcher3)", "com.vandam.luma": "Luma" };
+    const labelFor = (packageId) => {
+      if (KNOWN[packageId]) return KNOWN[packageId];
+      const repo = repos.find((r) => r.packageId === packageId);
+      if (repo && (repo.appName || repo.name)) return repo.appName || repo.name;
+      const generic = new Set(["com", "org", "net", "io", "app", "android", "launcher", "launcher3", "apps", "ui", "home"]);
+      const parts = packageId.split(".");
+      const word = [...parts].reverse().find((p) => !generic.has(p.toLowerCase())) || parts[parts.length - 1];
+      return word.charAt(0).toUpperCase() + word.slice(1);
+    };
+    return {
+      launchers: list.map((l) => ({ component: l.component, packageId: l.packageId, label: labelFor(l.packageId) })),
+      current: current ? current.component : null,
+    };
+  }
+
+  ipcMain.handle("launchers:list", async () => readLaunchers(requireConnectedDevice()));
+
+  ipcMain.handle("launchers:set", async (_evt, component) => {
+    const serial = requireConnectedDevice();
+    const known = await adb.listLaunchers(serial);
+    if (!known.some((l) => l.component === component)) throw new Error("That launcher isn't installed on the device.");
+    const savedA11y = await adb.setDefaultLauncher(serial, component, store.getSettings().launcherA11y || {});
+    store.setSettings({ launcherA11y: savedA11y });
+    const result = await readLaunchers(serial);
+    const chosen = result.launchers.find((l) => l.component === component);
+    send("toast", { message: `Switched to ${chosen ? chosen.label : "launcher"}` });
+    return result;
+  });
+
   ipcMain.handle("repos:add", (_evt, rawUrl) => addRepo(rawUrl));
 
   ipcMain.handle("repos:remove", (_evt, id) => {
@@ -1050,7 +1089,10 @@ function registerIpc() {
   ipcMain.handle("apk:pickFile", async () => {
     const result = await dialog.showOpenDialog(mainWindow, {
       title: "Select an APK to install",
-      filters: [{ name: "Android tool", extensions: ["apk"] }],
+      filters: [
+        { name: "Android app (APK or bundle)", extensions: ["apk", "apkm", "xapk", "apks"] },
+        { name: "All files", extensions: ["*"] },
+      ],
       properties: ["openFile"],
     });
     if (result.canceled || !result.filePaths[0]) return null;
@@ -1058,7 +1100,7 @@ function registerIpc() {
   });
 
   ipcMain.handle("apk:inspect", async (_evt, filePath) => {
-    const parsed = await apkLib.parseApk(filePath);
+    const parsed = await apkLib.parseApkOrBundle(filePath, store.getCacheDir());
     const repos = store.getRepos();
     const match = parsed.packageId ? repos.find((r) => r.packageId === parsed.packageId) : null;
     return { ...parsed, filePath, matchId: match ? match.id : null, matchName: match ? match.name : null };
@@ -1066,6 +1108,26 @@ function registerIpc() {
 
   ipcMain.handle("apk:installDropped", async (_evt, { filePath, parsed, matchId, newId: clientId }) => {
     const serial = requireConnectedDevice();
+
+    // A split-APK bundle (.apkm/.xapk/.apks) is unpacked and installed as
+    // base + device-appropriate splits; a plain .apk is installed as-is.
+    // Either way the temp extraction is removed afterwards.
+    let extractedDir = null;
+    let installTarget = filePath;
+    if (apkLib.isBundle(filePath)) {
+      const bundle = await apkLib.extractBundle(filePath, store.getCacheDir());
+      extractedDir = bundle.dir;
+      const profile = await adb.getDeviceProfile(serial);
+      installTarget = [bundle.base, ...apkLib.selectSplits(bundle.splits, profile)];
+    }
+    try {
+      return await installDroppedTarget(serial, installTarget, { parsed, matchId, clientId });
+    } finally {
+      if (extractedDir) apkLib.removeDir(extractedDir);
+    }
+  });
+
+  async function installDroppedTarget(serial, filePath, { parsed, matchId, clientId }) {
 
     if (matchId) {
       const repo = store.getRepos().find((r) => r.id === matchId);
@@ -1106,7 +1168,7 @@ function registerIpc() {
     broadcastRepos();
     send("toast", { message: `${name} installed` });
     return { repoId: id };
-  });
+  }
 
   ipcMain.handle("shell:openExternal", (_evt, url) => {
     const full = /^https?:\/\//.test(url) ? url : `https://${url}`;
@@ -1409,6 +1471,37 @@ function registerIpc() {
   });
   ipcMain.handle("window:close", () => mainWindow?.close());
   ipcMain.handle("window:isMaximized", () => !!mainWindow?.isMaximized());
+
+  ipcMain.handle("update:getSettings", () => ({
+    enabled: store.getSettings().autoUpdateEnabled !== false,
+    currentVersion: app.getVersion(),
+    skippedVersion: store.getSettings().skippedUpdateVersion || null,
+  }));
+
+  // "Skip this update": remember that release tag so the startup prompt stays
+  // quiet for it. A newer release has a different tag, so it prompts again.
+  ipcMain.handle("update:skip", (_evt, version) => {
+    store.setSettings({ skippedUpdateVersion: version || null });
+    return { skippedVersion: version || null };
+  });
+
+  ipcMain.handle("update:setEnabled", (_evt, enabled) => {
+    store.setSettings({ autoUpdateEnabled: !!enabled });
+    return { enabled: !!enabled };
+  });
+
+  // Works regardless of the auto-update setting — the toggle only governs
+  // whether a check happens unprompted at startup (see
+  // updaterLib.checkOnStartupIfEnabled), not whether one's available at all.
+  ipcMain.handle("update:check", () => {
+    updaterLib.checkForUpdates();
+  });
+
+  // The user said yes to the "update available" prompt — only now does
+  // anything get downloaded/installed (see updater.js's installUpdate).
+  ipcMain.handle("update:install", () => {
+    updaterLib.installUpdate();
+  });
 }
 
 // ---------- lifecycle ----------

@@ -39,12 +39,12 @@ const crypto = require("crypto");
 const { resolveLightCommand, NOTES_SCRIPT } = require("./lightPath");
 
 // `stdin`, when given, is written to the child and the pipe closed right
-// away — needed for commands like `podcasts delete`, which ask
-// `click.confirm("Unfollow?")` on stdin before doing anything and have no
-// --yes/-f flag to skip it. This module only ever calls that after already
-// asking the user to confirm in the UI (see podcastsDelete), so answering
-// "y" here isn't skipping a real confirmation — it's just relaying the one
-// that already happened.
+// away, for a command that asks for confirmation on stdin and has no flag to
+// skip it. Nothing needs this any more: since light 0.6.0 every mutating
+// command (podcasts add/delete, tools add/remove, contacts ...) takes --yes,
+// and WITHOUT it the CLI prompts "Continue? [y/N]:" and fails when there's
+// nobody to answer. This module only ever mutates after the user already
+// confirmed in the UI, so each of those calls passes --yes itself.
 function run(args, opts = {}) {
   const resolved = resolveLightCommand(opts.script);
   if (!resolved) {
@@ -59,7 +59,14 @@ function run(args, opts = {}) {
         timeout: opts.timeout || 30000,
         // NO_COLOR keeps ANSI escapes out of error text; PYTHONIOENCODING/
         // PYTHONUTF8 keep non-ASCII podcast titles etc. intact in JSON output.
-        env: { ...process.env, NO_COLOR: "1", PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1" },
+        //
+        // PYTHONDONTWRITEBYTECODE: without it Python writes __pycache__/*.pyc
+        // into the install dir (resources/light-cli/...), whose paths exceed
+        // Windows' 260-char limit (the CLI's generated API-client modules
+        // have very long names). NSIS's uninstaller can't move those files,
+        // so every later upgrade over this install failed with "Failed to
+        // uninstall old application files...: 2".
+        env: { ...process.env, NO_COLOR: "1", PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1", PYTHONDONTWRITEBYTECODE: "1" },
       },
       (err, stdout, stderr) => {
         if (err) {
@@ -202,7 +209,7 @@ function mapPodcasts(data) {
 // here to fill in "not installed" for whatever's missing from that list.
 // Titles are just the id capitalized; the CLI doesn't expose nicer display
 // names for tools that aren't installed yet.
-const TOOL_CATALOG = ["alarm", "album", "authenticator", "calculator", "calendar", "camera", "directions", "directory", "hotspot", "music", "notes", "podcasts", "timer", "weather"].map((id) => ({
+const TOOL_CATALOG = ["alarm", "album", "authenticator", "calculator", "calendar", "camera", "directions", "directory", "hotspot", "music", "notes", "podcasts", "rideshare", "timer", "weather"].map((id) => ({
   id,
   title: id.charAt(0).toUpperCase() + id.slice(1),
 }));
@@ -314,11 +321,11 @@ async function podcastsList(selector) {
 }
 
 async function podcastsAdd(rssUrl, selector) {
-  await run([...deviceArgs(selector), "podcasts", "add", rssUrl]);
+  await run([...deviceArgs(selector), "podcasts", "add", rssUrl, "--yes"]);
 }
 
 async function podcastsDelete(title, selector) {
-  await run([...deviceArgs(selector), "podcasts", "delete", title], { stdin: "y\n" });
+  await run([...deviceArgs(selector), "podcasts", "delete", title, "--yes"]);
 }
 
 // Metadata only (title/type/updated-at) — no preview, no content — to keep
@@ -450,14 +457,13 @@ async function toolsList(selector) {
 }
 
 async function toolsInstall(id, selector) {
-  await run([...deviceArgs(selector), "tools", "add", id]);
+  await run([...deviceArgs(selector), "tools", "add", id, "--yes"]);
 }
 
-// `tools remove` asks `click.confirm("Remove {name}?")` on stdin before
-// doing anything — same as podcastsDelete above, answering "y" here just
-// relays the confirmation already shown in this app's own UI.
+// --yes skips the CLI's own "Remove?" prompt; the confirmation the user
+// actually answered is the one shown in this app's UI before this is called.
 async function toolsUninstall(id, selector) {
-  await run([...deviceArgs(selector), "tools", "remove", id], { stdin: "y\n" });
+  await run([...deviceArgs(selector), "tools", "remove", id, "--yes"]);
 }
 
 module.exports = {

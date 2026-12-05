@@ -18,7 +18,9 @@ contextBridge.exposeInMainWorld("api", {
   deviceRefresh: () => ipcRenderer.invoke("device:refresh"),
   deviceReboot: () => ipcRenderer.invoke("device:reboot"),
 
-  osSettingsGet: () => ipcRenderer.invoke("os-settings:get"),
+  launchersList: () => ipcRenderer.invoke("launchers:list"),
+  launchersSet: (component) => ipcRenderer.invoke("launchers:set", component),
+  osSettingsGet:() => ipcRenderer.invoke("os-settings:get"),
   osSettingsRefresh: () => ipcRenderer.invoke("os-settings:refresh"),
   osSettingsSetAnimations: (on) => ipcRenderer.invoke("os-settings:setAnimations", on),
   osSettingsSetShowExternalTools: (on) => ipcRenderer.invoke("os-settings:setShowExternalTools", on),
@@ -83,6 +85,12 @@ contextBridge.exposeInMainWorld("api", {
 
   marketplaceList: () => ipcRenderer.invoke("marketplace:list"),
 
+  updateGetSettings: () => ipcRenderer.invoke("update:getSettings"),
+  updateSetEnabled: (enabled) => ipcRenderer.invoke("update:setEnabled", enabled),
+  updateCheck: () => ipcRenderer.invoke("update:check"),
+  updateInstall: () => ipcRenderer.invoke("update:install"),
+  updateSkip: (version) => ipcRenderer.invoke("update:skip", version),
+
   windowMinimize: () => ipcRenderer.invoke("window:minimize"),
   windowToggleMaximize: () => ipcRenderer.invoke("window:toggleMaximize"),
   windowClose: () => ipcRenderer.invoke("window:close"),
@@ -97,4 +105,5 @@ contextBridge.exposeInMainWorld("api", {
   onWindowMaximizedChange: (cb) => on("window:maximized", cb),
   onMediaChanged: (cb) => on("media:changed", cb),
   onDeepLinkNavigate: (cb) => on("deeplink:navigate", cb),
+  onUpdateStatus: (cb) => on("update:status", cb),
 });

@@ -234,7 +234,8 @@ function avatar(r, size) {
 
 const state = {
   device: { status: "none", serial: null, model: null, androidVersion: null, freeBytes: null, totalBytes: null },
-  section: "tools", // "tools" | "media" | "install" | "settings" | "ringtones" | "podcasts" | "notes" | "lightos" | "marketplace" | "about"
+  section: "tools", // "tools" | "media" | "install" | "settings" | "ringtones" | "podcasts" | "notes" | "lightos" | "marketplace"
+  settingsTab: "light", // "light" | "manager" | "about" — which tab of the Settings screen is showing
   repos: [],
   nav: "repos",
   category: "all",
@@ -258,6 +259,12 @@ const state = {
   backupRunning: false,
   deviceRefreshing: false,
   deviceRebooting: false,
+  currentVersion: "", // this app's own version, from update:getSettings at boot
+  autoUpdateEnabled: true, // persisted setting — see the Settings screen toggle
+  autoUpdateToggleBusy: false,
+  updateStatus: null, // { state: "checking"|"downloading"|"up-to-date"|"downloaded"|"error", version, percent, message } — pushed from updater.js
+  updateModalOpen: false, // the "update available → download progress" dialog; opened when updater.js reports "available", stays up through download/install, closed by "Not now"/Close
+  updateManualCheckBusy: false, // true only while a "Check for Updates" click is awaiting its first status push (see onUpdateStatus)
   // Generic full-screen photo/video viewer, shared by the Media galleries
   // and the Marketplace screenshot gallery (and anywhere else that wants
   // one) — only one can ever be open at a time, so one state field is
@@ -271,7 +278,8 @@ const state = {
   contextMenu: null, // { x, y, repoId }
   appLogs: null, // { repoId, lines: string[], loading, error }
   osSettings: { animationsOn: null, showExternalTools: null, chromiumAvailable: null, chromiumHidden: null }, // null = unknown (no device connected yet)
-  osSettingsBusy: {}, // { animations?: bool, showExternalTools?: bool, chromium?: bool }
+  launchers: { list: [], current: null, loading: false, busy: false }, // home-screen apps on the phone, see renderLauncherRow
+  osSettingsBusy: {},// { animations?: bool, showExternalTools?: bool, chromium?: bool }
   osSettingsBaseline: null, // { animationsOn, showExternalTools } as first observed this device connection — the value LightOS is actually running with until a reboot
   ringtones: { ringtones: [], alerts: [] },
   ringtonesLoading: false,
@@ -457,10 +465,10 @@ function renderTopBar() {
       }
       ${
         d.status === "connected"
-          ? `<button data-action="rebootDevice" ${state.deviceRebooting ? "disabled" : ""} style="background:transparent;border:none;color:rgba(255,255,255,0.4);font-size:12px;cursor:${state.deviceRebooting ? "default" : "pointer"};text-decoration:underline;padding:0">${state.deviceRebooting ? "Rebooting…" : "Reboot"}</button>`
+          ? `<button data-action="rebootDevice" ${state.deviceRebooting ? "disabled" : ""} style="background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.25);color:#fff;font-size:12px;font-weight:600;padding:6px 14px;border-radius:6px;cursor:${state.deviceRebooting ? "default" : "pointer"};opacity:${state.deviceRebooting ? 0.5 : 1};white-space:nowrap" onmouseover="if(!this.disabled)this.style.background='rgba(255,255,255,0.12)'" onmouseout="this.style.background='rgba(255,255,255,0.06)'">${state.deviceRebooting ? "Rebooting…" : "Reboot Phone"}</button>`
           : ""
       }
-      <button data-action="refreshDevice" ${state.deviceRefreshing ? "disabled" : ""} style="background:transparent;border:none;color:rgba(255,255,255,0.4);font-size:12px;cursor:${state.deviceRefreshing ? "default" : "pointer"};text-decoration:underline;padding:0">${state.deviceRefreshing ? "Refreshing…" : "Refresh"}</button>
+      <button data-action="refreshDevice" title="Refresh LPM" aria-label="Refresh LPM" ${state.deviceRefreshing ? "disabled" : ""} style="background:transparent;border:none;color:rgba(255,255,255,0.55);width:28px;height:28px;border-radius:6px;display:flex;align-items:center;justify-content:center;padding:0;cursor:${state.deviceRefreshing ? "default" : "pointer"}" onmouseover="if(!this.disabled)this.style.background='rgba(255,255,255,0.1)'" onmouseout="this.style.background='transparent'">${refreshIcon(state.deviceRefreshing)}</button>
     </div>
     <div style="display:flex;height:100%">
       <button data-action="winMinimize" title="Minimize" class="winbtn">&#8722;</button>
@@ -470,11 +478,21 @@ function renderTopBar() {
   </div>`;
 }
 
+// Circular-arrow refresh glyph; spins (same lp-spin keyframes the toggle
+// spinner uses) while a refresh is running.
+function refreshIcon(spinning) {
+  return `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="${spinning ? "animation:lp-spin 0.8s linear infinite" : ""}">
+    <path d="M21 12a9 9 0 1 1-2.64-6.36"></path>
+    <polyline points="21 3 21 9 15 9"></polyline>
+  </svg>`;
+}
+
 function renderSidebar() {
   const categories = deriveCategories();
   return `
   <div style="width:230px;flex-shrink:0;padding:20px 0;display:flex;flex-direction:column;gap:4px;overflow-y:auto">
-    <div style="font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:rgba(255,255,255,0.3);padding:0 22px;margin-bottom:12px">Tools</div>
+    <div style="font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:rgba(255,255,255,0.3);padding:0 22px;margin-bottom:6px">Tools</div>
+    <div data-action="openInstallView" style="font-size:12px;color:${state.section === "install" ? "#fff" : "rgba(255,255,255,0.4)"};cursor:pointer;text-decoration:underline;padding:0 22px;margin-bottom:14px">Install APK file…</div>
     <div data-action="openMarketplace" style="display:flex;align-items:center;justify-content:space-between;padding:6px 22px;cursor:pointer;margin-bottom:18px">
       <span style="font-size:15px;font-weight:700;color:${state.section === "marketplace" ? "#fff" : "rgba(255,255,255,0.55)"};text-decoration:${state.section === "marketplace" ? "underline" : "none"}">Marketplace</span>
       ${state.marketplaceLoaded ? `<span style="font-size:12px;color:rgba(255,255,255,0.3)">${state.marketplaceApps.length}</span>` : ""}
@@ -537,12 +555,8 @@ function renderSidebar() {
 
     <div style="flex:1"></div>
     <div style="padding:0 22px">
-      <div data-action="openInstallView" style="font-size:12px;color:rgba(255,255,255,0.4);cursor:pointer;text-decoration:underline;margin-bottom:14px">Install APK file…</div>
       <div data-action="openSettings" style="display:flex;align-items:center;gap:8px;padding-bottom:16px;font-size:15px;font-weight:700;color:${state.section === "settings" ? "#fff" : "rgba(255,255,255,0.55)"};cursor:pointer">
         ${gearIcon()} Settings
-      </div>
-      <div data-action="openAbout" style="display:flex;align-items:center;gap:8px;padding-bottom:16px;font-size:15px;font-weight:700;color:${state.section === "about" ? "#fff" : "rgba(255,255,255,0.55)"};cursor:pointer">
-        ${infoIcon()} About
       </div>
     </div>
   </div>`;
@@ -552,14 +566,6 @@ function gearIcon() {
   return `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0">
     <circle cx="12" cy="12" r="3"></circle>
     <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
-  </svg>`;
-}
-
-function infoIcon() {
-  return `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0">
-    <circle cx="12" cy="12" r="10"></circle>
-    <line x1="12" y1="16" x2="12" y2="11.5"></line>
-    <line x1="12" y1="8" x2="12.01" y2="8"></line>
   </svg>`;
 }
 
@@ -965,9 +971,9 @@ function renderNotesView() {
   } else if (light.loggedIn === null) {
     gateMessage = "Checking your Light Account…";
   } else if (!light.loggedIn) {
-    gateMessage = `Sign in to your Light Account in <span data-action="openSettings" style="color:#fff;cursor:pointer;text-decoration:underline">Settings</span> to manage notes.`;
+    gateMessage = `Sign in to your Light Account in <span data-action="openSettings" data-tab="manager" style="color:#fff;cursor:pointer;text-decoration:underline">Settings</span> to manage notes.`;
   } else if (light.devices.length > 1 && !light.selectedDeviceId) {
-    gateMessage = `Multiple Light devices found on this account — choose one in <span data-action="openSettings" style="color:#fff;cursor:pointer;text-decoration:underline">Settings</span> before managing notes.`;
+    gateMessage = `Multiple Light devices found on this account — choose one in <span data-action="openSettings" data-tab="manager" style="color:#fff;cursor:pointer;text-decoration:underline">Settings</span> before managing notes.`;
     gateColor = "#f5a623";
   }
 
@@ -1141,9 +1147,9 @@ function renderContactsView() {
   } else if (light.loggedIn === null) {
     gateMessage = "Checking your Light Account…";
   } else if (!light.loggedIn) {
-    gateMessage = `Sign in to your Light Account in <span data-action="openSettings" style="color:#fff;cursor:pointer;text-decoration:underline">Settings</span> to manage contacts.`;
+    gateMessage = `Sign in to your Light Account in <span data-action="openSettings" data-tab="manager" style="color:#fff;cursor:pointer;text-decoration:underline">Settings</span> to manage contacts.`;
   } else if (light.devices.length > 1 && !light.selectedDeviceId) {
-    gateMessage = `Multiple Light devices found on this account — choose one in <span data-action="openSettings" style="color:#fff;cursor:pointer;text-decoration:underline">Settings</span> before managing contacts.`;
+    gateMessage = `Multiple Light devices found on this account — choose one in <span data-action="openSettings" data-tab="manager" style="color:#fff;cursor:pointer;text-decoration:underline">Settings</span> before managing contacts.`;
     gateColor = "#f5a623";
   }
 
@@ -1384,8 +1390,8 @@ function wireInstallDropZone() {
     setDropzoneStyle(zone, DROPZONE_IDLE);
     const file = e.dataTransfer.files && e.dataTransfer.files[0];
     if (!file) return;
-    if (!/\.apk$/i.test(file.name)) {
-      showToast("Drop an .apk file");
+    if (!/\.(apk|apkm|xapk|apks)$/i.test(file.name)) {
+      showToast("Drop an .apk, .apkm, .xapk or .apks file");
       return;
     }
     const filePath = window.api.getPathForFile(file);
@@ -1407,7 +1413,7 @@ function renderInstallView() {
       <div data-install-dropzone style="height:100%;border:2px dashed ${DROPZONE_IDLE.borderColor};background:${DROPZONE_IDLE.background};border-radius:16px;display:flex;align-items:center;justify-content:center;transition:border-color 0.15s,background 0.15s">
         <div style="text-align:center;max-width:360px">
           <div style="font-size:15px;font-weight:600;color:#fff;margin-bottom:8px">Drop an APK here</div>
-          <div style="font-size:13px;color:rgba(255,255,255,0.45);line-height:1.6;margin-bottom:18px">Or browse for a file on this PC. If it matches a tracked repo it'll update that tool; otherwise it's added as a sideloaded tool.</div>
+          <div style="font-size:13px;color:rgba(255,255,255,0.45);line-height:1.6;margin-bottom:18px">Supports .apk plus split bundles (.apkm, .xapk, .apks). Or browse for a file on this PC. If it matches a tracked repo it'll update that tool; otherwise it's added as a sideloaded tool.</div>
           <button data-action="pickApkFile" style="background:#fff;color:#000;border:none;border-radius:8px;padding:10px 20px;font-size:14px;font-weight:600;cursor:pointer">Browse…</button>
         </div>
       </div>
@@ -1445,7 +1451,73 @@ function renderToggleRow({ title, description, checked, action, disabled, busy }
   </div>`;
 }
 
+// Settings is a tabbed screen: the Light Phone's own OS settings, this app's
+// own settings (Light account + updates), and About. The tab bar lives in
+// renderSettingsView; each tab's body is its own function below.
+const SETTINGS_TABS = [
+  { id: "light", label: "Light Phone" },
+  { id: "manager", label: "Light Phone Manager" },
+  { id: "about", label: "About" },
+];
+
 function renderSettingsView() {
+  const tab = SETTINGS_TABS.some((t) => t.id === state.settingsTab) ? state.settingsTab : "light";
+  const body = tab === "manager" ? renderManagerSettingsTab() : tab === "about" ? renderAboutContent() : renderLightPhoneSettingsTab();
+  return `
+  <div style="flex:1;overflow-y:auto" data-scroll-key="settings-${tab}">
+    <div style="padding:22px 24px 0">
+      <div style="font-size:32px;font-weight:500;color:#fff;letter-spacing:-0.01em">Settings</div>
+      <div style="display:flex;gap:26px;margin-top:18px;border-bottom:1px solid rgba(255,255,255,0.1)">
+        ${SETTINGS_TABS.map(
+          (t) =>
+            `<div data-action="selectSettingsTab" data-tab="${t.id}" style="padding:0 0 10px;margin-bottom:-1px;font-size:14px;font-weight:600;cursor:pointer;white-space:nowrap;color:${
+              t.id === tab ? "#fff" : "rgba(255,255,255,0.45)"
+            };border-bottom:2px solid ${t.id === tab ? "#fff" : "transparent"}">${t.label}</div>`
+        ).join("")}
+      </div>
+    </div>
+    <div style="padding:12px 24px 60px;max-width:640px">
+      ${body}
+    </div>
+  </div>`;
+}
+
+// Default launcher picker: every home-screen app found on the phone, with the
+// current default selected. Picking one sets it as the default and switches
+// the phone to it right away.
+function renderLauncherRow(notConnected) {
+  const { list, current, loading, busy } = state.launchers;
+  const options = list.map((l) => ({ value: l.component, label: l.label }));
+  let control;
+  if (notConnected) {
+    control = `<div style="font-size:13px;color:rgba(255,255,255,0.4)">—</div>`;
+  } else if (loading && !list.length) {
+    control = `<div style="font-size:13px;color:rgba(255,255,255,0.4)">Detecting…</div>`;
+  } else if (!list.length) {
+    control = `<div style="font-size:13px;color:rgba(255,255,255,0.4)">None found</div>`;
+  } else {
+    // Nothing set as default (Android would show its own picker) → no label.
+    const value = options.some((o) => o.value === current) ? current : "";
+    const dropdown = renderDropdown({
+      id: "launcher",
+      action: "setLauncher",
+      value,
+      options: value ? options : [{ value: "", label: "Not set" }, ...options],
+      minWidth: 180,
+    });
+    control = busy ? `<div style="opacity:0.4;pointer-events:none">${dropdown}</div>` : dropdown;
+  }
+  return `
+  <div style="display:flex;align-items:center;gap:16px;padding:20px 0;border-bottom:1px solid rgba(255,255,255,0.08);${notConnected ? "opacity:0.4;" : ""}">
+    <div style="min-width:0;flex:1">
+      <div style="font-size:17px;font-weight:700;color:#fff">Launcher</div>
+      <div style="font-size:13px;color:rgba(255,255,255,0.45);line-height:1.5;margin-top:4px">Choose which home screen the Light Phone uses. Detects installed launchers and switches to the one you pick.</div>
+    </div>
+    ${control}
+  </div>`;
+}
+
+function renderLightPhoneSettingsTab() {
   const notConnected = state.device.status !== "connected";
   const os = state.osSettings;
   const busy = state.osSettingsBusy;
@@ -1456,11 +1528,6 @@ function renderSettingsView() {
   const baseline = state.osSettingsBaseline;
   const needsReboot = baseline != null && os.showExternalTools !== baseline.showExternalTools;
   return `
-  <div style="flex:1;overflow-y:auto">
-    <div style="padding:22px 24px 8px">
-      <div style="font-size:32px;font-weight:500;color:#fff;letter-spacing:-0.01em">Settings</div>
-    </div>
-    <div style="padding:8px 24px 60px;max-width:640px">
       ${notConnected ? `<div style="font-size:12px;color:#f5a623;margin-bottom:8px">Connect your Light Phone 3 to view and change these settings.</div>` : ""}
       ${renderToggleRow({
         title: "OS Animations",
@@ -1490,6 +1557,7 @@ function renderSettingsView() {
               busy: busy.chromium,
             })
       }
+      ${renderLauncherRow(notConnected)}
       ${
         needsReboot
           ? `<div style="padding-top:22px">
@@ -1498,12 +1566,54 @@ function renderSettingsView() {
             </div>`
           : ""
       }
-      ${renderLightAccountSection()}
+  `;
+}
+
+// This app's own settings: the Light account login, then updates.
+//
+// Every group here has the same shape — a small section label, then one card
+// whose rows are separated by dividers, controls on the right — so the two
+// sections read as siblings instead of two different styles.
+function renderSettingsCard(label, rows) {
+  return `
+  <div style="margin-bottom:30px">
+    <div style="font-size:11px;font-weight:600;letter-spacing:0.05em;color:rgba(255,255,255,0.35);text-transform:uppercase;margin-bottom:10px">${esc(label)}</div>
+    <div style="background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.1);border-radius:14px">
+      ${rows.map((row, i) => `<div style="padding:18px 20px;${i > 0 ? "border-top:1px solid rgba(255,255,255,0.08)" : ""}">${row}</div>`).join("")}
     </div>
   </div>`;
 }
 
-function renderLightAccountSection() {
+// Title + muted description on the left, the control on the right.
+function renderSettingsRow({ title, description, control }) {
+  return `
+  <div style="display:flex;align-items:center;gap:16px">
+    <div style="min-width:0;flex:1">
+      <div style="font-size:16px;font-weight:700;color:#fff">${title}</div>
+      ${description ? `<div style="font-size:13px;color:rgba(255,255,255,0.5);line-height:1.5;margin-top:4px">${description}</div>` : ""}
+    </div>
+    ${control}
+  </div>`;
+}
+
+function renderManagerSettingsTab() {
+  const autoToggle = renderSettingsRow({
+    title: "Automatic Updates",
+    description: "Check for updates when the app starts, and ask before installing.",
+    control: `<div ${state.autoUpdateToggleBusy ? "" : `data-action="toggleAutoUpdate"`} style="flex-shrink:0;cursor:${state.autoUpdateToggleBusy ? "default" : "pointer"};opacity:${state.autoUpdateToggleBusy ? 0.4 : 1}">${renderToggleSwitch({
+      checked: state.autoUpdateEnabled,
+      disabled: state.autoUpdateToggleBusy,
+      busy: state.autoUpdateToggleBusy,
+    })}</div>`,
+  });
+  return `
+      ${renderSettingsCard("Light Account", renderLightAccountRows())}
+      ${renderSettingsCard("Updates", [renderVersionRow(), autoToggle])}
+  `;
+}
+
+// Returns the rows of the Light Account card (see renderManagerSettingsTab).
+function renderLightAccountRows() {
   const light = state.light;
   let body;
 
@@ -1534,34 +1644,30 @@ function renderLightAccountSection() {
     // leaves more than one candidate.
     const multiDevice = light.devices.length > 1;
     const selected = light.devices.find((d) => d.deviceId === light.selectedDeviceId);
-    body = `
-    <div style="max-width:420px">
-      <div style="font-size:14px;color:#fff;margin-bottom:4px">Signed in${selected ? ` · ${esc(selected.phoneNumber || selected.serialNumber || "")}` : ""}</div>
-      ${
-        multiDevice
-          ? `<div style="margin:14px 0">
-              <div style="font-size:11px;font-weight:600;letter-spacing:0.05em;color:rgba(255,255,255,0.35);text-transform:uppercase;margin-bottom:6px">Device</div>
-              <select data-action="selectLightDevice" ${state.lightDeviceSelectBusy ? "disabled" : ""} style="width:100%;background:#111;border:1px solid rgba(255,255,255,0.2);color:#fff;font-size:14px;padding:8px 10px;border-radius:8px;outline:none">
-                <option value="" ${!light.selectedDeviceId ? "selected" : ""} disabled>Choose a device…</option>
-                ${light.devices
-                  .map(
-                    (d) =>
-                      `<option value="${esc(d.deviceId)}" ${d.deviceId === light.selectedDeviceId ? "selected" : ""}>${esc(d.phoneNumber || d.serialNumber || d.deviceId)}${d.sku ? ` · ${esc(d.sku)}` : ""}</option>`
-                  )
-                  .join("")}
-              </select>
-            </div>`
-          : ""
-      }
-      <button data-action="lightLogout" ${state.lightLogoutBusy ? "disabled" : ""} style="background:transparent;border:1px solid rgba(255,255,255,0.3);color:#fff;font-size:14px;font-weight:600;padding:9px 18px;border-radius:8px;cursor:${state.lightLogoutBusy ? "default" : "pointer"};margin-top:6px">${state.lightLogoutBusy ? "Signing out…" : "Log Out"}</button>
-    </div>`;
+    const who = selected ? esc(selected.phoneNumber || selected.serialNumber || "") : "";
+    const logoutBtn = `<button data-action="lightLogout" ${state.lightLogoutBusy ? "disabled" : ""} style="flex-shrink:0;background:transparent;border:1px solid rgba(255,255,255,0.3);color:#fff;font-size:13px;font-weight:600;padding:8px 14px;border-radius:8px;cursor:${state.lightLogoutBusy ? "default" : "pointer"};white-space:nowrap">${state.lightLogoutBusy ? "Signing out…" : "Log Out"}</button>`;
+    const signedInRow = renderSettingsRow({
+      title: who || "Signed in",
+      description: who ? "Signed in" : "",
+      control: logoutBtn,
+    });
+    // A second row, only when more than one Light device is on the account.
+    const deviceRow = multiDevice
+      ? `<div style="font-size:11px;font-weight:600;letter-spacing:0.05em;color:rgba(255,255,255,0.35);text-transform:uppercase;margin-bottom:8px">Device</div>
+         <select data-action="selectLightDevice" ${state.lightDeviceSelectBusy ? "disabled" : ""} style="width:100%;background:#111;border:1px solid rgba(255,255,255,0.2);color:#fff;font-size:14px;padding:8px 10px;border-radius:8px;outline:none">
+           <option value="" ${!light.selectedDeviceId ? "selected" : ""} disabled>Choose a device…</option>
+           ${light.devices
+             .map(
+               (d) =>
+                 `<option value="${esc(d.deviceId)}" ${d.deviceId === light.selectedDeviceId ? "selected" : ""}>${esc(d.phoneNumber || d.serialNumber || d.deviceId)}${d.sku ? ` · ${esc(d.sku)}` : ""}</option>`
+             )
+             .join("")}
+         </select>`
+      : null;
+    return deviceRow ? [signedInRow, deviceRow] : [signedInRow];
   }
 
-  return `
-  <div style="margin-top:36px;padding-top:28px;border-top:1px solid rgba(255,255,255,0.08)">
-    <div style="font-size:20px;font-weight:700;color:#fff;margin-bottom:16px">Light Account</div>
-    ${body}
-  </div>`;
+  return [body];
 }
 
 function attributionRow({ name, note, url }) {
@@ -1577,7 +1683,101 @@ function attributionRow({ name, note, url }) {
   </div>`;
 }
 
-function renderAboutView() {
+// Text for whatever updater.js's checkForUpdates last reported (see its
+// `send()` calls and the onUpdateStatus subscription below) — null once
+// there's nothing worth a status line yet (no check has run this session).
+function updateStatusText() {
+  const s = state.updateStatus;
+  if (!s) return null;
+  switch (s.state) {
+    case "checking":
+      return "Checking for updates…";
+    case "available":
+      return "A newer version is available.";
+    case "downloading":
+      return `Downloading${s.version ? ` ${displayVersion(s.version)}` : ""}…${s.percent != null ? ` ${s.percent}%` : ""}`;
+    case "installing":
+      return `Installing${s.version ? ` ${displayVersion(s.version)}` : ""} — restarting…`;
+    case "up-to-date":
+      return "You're up to date.";
+    case "error":
+      return `Update check failed: ${s.message || "unknown error"}`;
+    default:
+      return null;
+  }
+}
+
+// "v1.2.0" -> "1.2.0" — release tags carry a leading "v", the app's own
+// version doesn't; show them the same way.
+function displayVersion(v) {
+  return String(v || "").replace(/^v/i, "");
+}
+
+// Popup driven entirely by what updater.js last pushed (state.updateStatus):
+// asks first ("available"), then shows live download progress, then the
+// restart notice. Nothing is downloaded until "Update" is clicked.
+function renderUpdateModal() {
+  const s = state.updateStatus;
+  if (!state.updateModalOpen || !s) return "";
+  const v = displayVersion(s.version);
+  const btn = (action, label, primary) =>
+    primary
+      ? `<button data-action="${action}" style="background:#fff;color:#000;border:none;border-radius:7px;padding:8px 18px;font-size:13px;font-weight:600;cursor:pointer">${label}</button>`
+      : `<button data-action="${action}" style="background:transparent;border:none;color:rgba(255,255,255,0.5);font-size:13px;font-weight:600;padding:8px 14px;cursor:pointer">${label}</button>`;
+  let title;
+  let body;
+  let footer = "";
+  if (s.state === "available") {
+    title = "Update available";
+    body = `<div style="font-size:14px;color:rgba(255,255,255,0.7);line-height:1.55">Light Phone Manager <b style="color:#fff">${esc(v)}</b> is available — you're on ${esc(state.currentVersion || displayVersion(s.currentVersion))}. Would you like to upgrade now?</div>`;
+    // "Skip this update" is deliberately the quietest option — small, muted,
+    // and left of the primary button rather than competing with it.
+    const skipBtn = `<button data-action="skipUpdate" style="background:transparent;border:none;color:rgba(255,255,255,0.35);font-size:12px;font-weight:500;padding:8px 10px;cursor:pointer;text-decoration:underline">Skip this update</button>`;
+    footer = `${btn("dismissUpdate", "Not now", false)}${skipBtn}${btn("startUpdate", "Update", true)}`;
+  } else if (s.state === "downloading") {
+    const pct = Math.max(0, Math.min(100, s.percent || 0));
+    title = `Downloading ${esc(v)}`;
+    body = `
+      <div style="height:8px;background:rgba(255,255,255,0.12);border-radius:4px;overflow:hidden;margin-bottom:10px">
+        <div style="height:100%;width:${pct}%;background:#fff;border-radius:4px;transition:width 0.15s linear"></div>
+      </div>
+      <div style="font-size:13px;color:rgba(255,255,255,0.55)">${pct}% — the app will restart when it's done.</div>`;
+  } else if (s.state === "installing") {
+    title = `Installing ${esc(v)}`;
+    body = `<div style="font-size:14px;color:rgba(255,255,255,0.7);line-height:1.55">Download complete. Light Phone Manager is about to close and restart on the new version…</div>`;
+  } else if (s.state === "error") {
+    title = "Update failed";
+    body = `<div style="font-size:14px;color:rgba(255,255,255,0.7);line-height:1.55">${esc(s.message || "Something went wrong.")}</div>`;
+    footer = btn("dismissUpdate", "Close", true);
+  } else {
+    return "";
+  }
+  return `
+  <div style="position:absolute;inset:0;background:rgba(0,0,0,0.6);display:flex;align-items:center;justify-content:center;z-index:45">
+    <div style="width:400px;background:#0a0a0a;border-radius:18px;padding:26px;box-shadow:0 30px 80px rgba(0,0,0,0.6)">
+      <div style="font-size:17px;font-weight:700;color:#fff;margin-bottom:12px">${title}</div>
+      <div style="margin-bottom:${footer ? "22px" : "4px"}">${body}</div>
+      ${footer ? `<div style="display:flex;justify-content:flex-end;gap:10px">${footer}</div>` : ""}
+    </div>
+  </div>`;
+}
+
+// One row of the Updates card: "Version 1.2.0" + the latest check result
+// (if any) on the left, the check/update button on the right.
+function renderVersionRow() {
+  const statusText = updateStatusText();
+  const available = state.updateStatus && state.updateStatus.state === "available";
+  return renderSettingsRow({
+    title: `Version ${esc(state.currentVersion || "—")}`,
+    description: statusText ? esc(statusText) : "",
+    control: available
+      ? `<button data-action="openUpdateModal" style="flex-shrink:0;background:#fff;border:none;color:#000;font-size:13px;font-weight:600;padding:8px 14px;border-radius:8px;cursor:pointer;white-space:nowrap">Update to ${esc(displayVersion(state.updateStatus.version))}</button>`
+      : `<button data-action="checkForUpdates" ${state.updateManualCheckBusy ? "disabled" : ""} style="flex-shrink:0;background:transparent;border:1px solid rgba(255,255,255,0.3);color:#fff;font-size:13px;font-weight:600;padding:8px 14px;border-radius:8px;cursor:${state.updateManualCheckBusy ? "default" : "pointer"};white-space:nowrap">${state.updateManualCheckBusy ? "Checking…" : "Check for Updates"}</button>`,
+  });
+}
+
+// The About tab's body (see renderSettingsView for the surrounding tabs).
+function renderAboutContent() {
   const attributions = [
     {
       name: "@ffmpeg-installer/ffmpeg",
@@ -1612,11 +1812,6 @@ function renderAboutView() {
   ];
 
   return `
-  <div style="flex:1;overflow-y:auto">
-    <div style="padding:22px 24px 8px">
-      <div style="font-size:32px;font-weight:500;color:#fff;letter-spacing:-0.01em">About</div>
-    </div>
-    <div style="padding:8px 24px 60px;max-width:640px">
       <div style="background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.1);border-radius:14px;padding:20px 22px;margin-bottom:8px">
         <div style="font-size:11px;font-weight:600;letter-spacing:0.05em;color:rgba(255,255,255,0.35);text-transform:uppercase;margin-bottom:8px">Special thanks</div>
         <div style="font-size:16px;font-weight:700;color:#fff;margin-bottom:6px">Alexis Garado</div>
@@ -1627,8 +1822,7 @@ function renderAboutView() {
 
       <div style="font-size:11px;font-weight:600;letter-spacing:0.05em;color:rgba(255,255,255,0.35);text-transform:uppercase;margin:28px 0 4px">Also built with</div>
       <div>${attributions.map(attributionRow).join("")}</div>
-    </div>
-  </div>`;
+  `;
 }
 
 function playIcon() {
@@ -1778,9 +1972,9 @@ function renderLightOsList() {
   } else if (light.loggedIn === null) {
     body = `<div style="font-size:13px;color:rgba(255,255,255,0.4);padding:8px 24px">Checking your Light Account…</div>`;
   } else if (!light.loggedIn) {
-    body = `<div style="font-size:13px;color:rgba(255,255,255,0.45);padding:8px 24px;line-height:1.6">Sign in to your Light Account in <span data-action="openSettings" style="color:#fff;cursor:pointer;text-decoration:underline">Settings</span> to manage Light OS tools.</div>`;
+    body = `<div style="font-size:13px;color:rgba(255,255,255,0.45);padding:8px 24px;line-height:1.6">Sign in to your Light Account in <span data-action="openSettings" data-tab="manager" style="color:#fff;cursor:pointer;text-decoration:underline">Settings</span> to manage Light OS tools.</div>`;
   } else if (light.devices.length > 1 && !light.selectedDeviceId) {
-    body = `<div style="font-size:13px;color:#f5a623;padding:8px 24px;line-height:1.6">Multiple Light devices found on this account — choose one in <span data-action="openSettings" style="color:#fff;cursor:pointer;text-decoration:underline">Settings</span> before managing tools.</div>`;
+    body = `<div style="font-size:13px;color:#f5a623;padding:8px 24px;line-height:1.6">Multiple Light devices found on this account — choose one in <span data-action="openSettings" data-tab="manager" style="color:#fff;cursor:pointer;text-decoration:underline">Settings</span> before managing tools.</div>`;
   } else if (state.lightOsLoading) {
     body = `<div style="font-size:13px;color:rgba(255,255,255,0.4);padding:8px 24px">Loading…</div>`;
   } else if (list.length === 0) {
@@ -2155,9 +2349,9 @@ function renderPodcastsView() {
   } else if (light.loggedIn === null) {
     body = `<div style="font-size:13px;color:rgba(255,255,255,0.4);padding:8px 0">Checking your Light Account…</div>`;
   } else if (!light.loggedIn) {
-    body = `<div style="font-size:13px;color:rgba(255,255,255,0.45);padding:8px 0;line-height:1.6">Sign in to your Light Account in <span data-action="openSettings" style="color:#fff;cursor:pointer;text-decoration:underline">Settings</span> to manage podcasts.</div>`;
+    body = `<div style="font-size:13px;color:rgba(255,255,255,0.45);padding:8px 0;line-height:1.6">Sign in to your Light Account in <span data-action="openSettings" data-tab="manager" style="color:#fff;cursor:pointer;text-decoration:underline">Settings</span> to manage podcasts.</div>`;
   } else if (light.devices.length > 1 && !light.selectedDeviceId) {
-    body = `<div style="font-size:13px;color:#f5a623;padding:8px 0;line-height:1.6">Multiple Light devices found on this account — choose one in <span data-action="openSettings" style="color:#fff;cursor:pointer;text-decoration:underline">Settings</span> before managing podcasts.</div>`;
+    body = `<div style="font-size:13px;color:#f5a623;padding:8px 0;line-height:1.6">Multiple Light devices found on this account — choose one in <span data-action="openSettings" data-tab="manager" style="color:#fff;cursor:pointer;text-decoration:underline">Settings</span> before managing podcasts.</div>`;
   } else if (state.podcastsLoading) {
     body = `<div style="font-size:13px;color:rgba(255,255,255,0.4);padding:8px 0">Loading…</div>`;
   } else if (state.podcasts.length === 0) {
@@ -2410,14 +2604,13 @@ function render() {
           ? `${renderLightOsList()}${renderLightOsDetail()}`
           : state.section === "marketplace"
           ? renderMarketplaceView()
-          : state.section === "about"
-          ? renderAboutView()
           : `${renderList()}${renderDetail()}`
       }
       ${renderAddRepoModal()}
       ${renderAddPodcastModal()}
       ${renderDropModal()}
       ${renderConfirmModal()}
+      ${renderUpdateModal()}
       ${renderContextMenu()}
       ${renderNoteContextMenu()}
       ${renderAppLogsModal()}
@@ -2454,18 +2647,22 @@ const actions = {
   openInstallView() {
     setState({ section: "install" });
   },
-  openSettings() {
-    setState({ section: "settings" });
+  openSettings(ds) {
+    // Links that say "sign in to your Light Account in Settings" pass
+    // data-tab="manager"; the sidebar entry passes none and keeps whichever
+    // tab was last open.
+    setState({ section: "settings", ...(ds && ds.tab ? { settingsTab: ds.tab } : {}) });
     // state.osSettings may still hold whatever was cached at boot/connect
     // time — see the os-settings:refresh handler in main.js for why that can
     // be stale on the very first visit — so pull a current read each time
     // this screen is opened rather than trusting it's still accurate.
     if (state.device.status === "connected") {
       window.api.osSettingsRefresh().then(applyOsSettings).catch(() => {});
+      refreshLaunchers();
     }
   },
-  openAbout() {
-    setState({ section: "about" });
+  selectSettingsTab(ds) {
+    setState({ settingsTab: ds.tab });
   },
   openRingtones() {
     setState({ section: "ringtones" });
@@ -2633,6 +2830,18 @@ const actions = {
   },
   setMarketplaceCategory(ds) {
     setState({ marketplaceCategory: ds.value, openDropdown: null, openDropdownRect: null });
+  },
+  async setLauncher(ds) {
+    setState({ openDropdown: null, openDropdownRect: null });
+    if (!ds.value || state.device.status !== "connected" || state.launchers.busy || ds.value === state.launchers.current) return;
+    setState({ launchers: { ...state.launchers, busy: true } });
+    try {
+      const result = await window.api.launchersSet(ds.value);
+      setState({ launchers: { list: result.launchers, current: result.current, loading: false, busy: false } });
+    } catch (err) {
+      setState({ launchers: { ...state.launchers, busy: false } });
+      showToast(err.message || "Couldn't switch launcher");
+    }
   },
   setMarketplaceSort(ds) {
     setState({ marketplaceSort: ds.value, openDropdown: null, openDropdownRect: null });
@@ -3207,6 +3416,59 @@ const actions = {
       setState({ deviceRebooting: false });
     }
   },
+  async toggleAutoUpdate() {
+    if (state.autoUpdateToggleBusy) return;
+    setState({ autoUpdateToggleBusy: true });
+    try {
+      const { enabled } = await window.api.updateSetEnabled(!state.autoUpdateEnabled);
+      setState({ autoUpdateEnabled: enabled });
+    } catch (err) {
+      showToast(err.message || "Couldn't change that setting");
+    } finally {
+      setState({ autoUpdateToggleBusy: false });
+    }
+  },
+  // Works regardless of the Automatic Updates toggle (see update:check in
+  // main.js) — busy/result state arrives via onUpdateStatus below, not this
+  // call's own return value, since the same push covers the startup check
+  // too and both need to land in exactly one place.
+  async checkForUpdates() {
+    if (state.updateManualCheckBusy) return;
+    setState({ updateManualCheckBusy: true });
+    try {
+      await window.api.updateCheck();
+    } catch (err) {
+      setState({ updateManualCheckBusy: false });
+      showToast(err.message || "Couldn't check for updates");
+    }
+  },
+  // The user said yes in the "update available" dialog — only now does
+  // updater.js download anything. Progress/installing/error come back
+  // through onUpdateStatus below and re-render the same dialog.
+  async startUpdate() {
+    try {
+      await window.api.updateInstall();
+    } catch (err) {
+      showToast(err.message || "Couldn't start the update");
+    }
+  },
+  dismissUpdate() {
+    setState({ updateModalOpen: false });
+  },
+  async skipUpdate() {
+    const v = state.updateStatus && state.updateStatus.version;
+    if (!v) return;
+    try {
+      await window.api.updateSkip(v);
+      setState({ updateModalOpen: false });
+      showToast(`Skipping ${displayVersion(v)} — you can still update from Settings.`);
+    } catch (err) {
+      showToast(err.message || "Couldn't skip that update");
+    }
+  },
+  openUpdateModal() {
+    setState({ updateModalOpen: true });
+  },
   winMinimize() {
     window.api.windowMinimize();
   },
@@ -3319,6 +3581,17 @@ function applyOsSettings(osSettings) {
     state.osSettingsBaseline = { ...osSettings };
   }
   setState({ osSettings });
+}
+
+async function refreshLaunchers() {
+  if (state.launchers.busy) return;
+  setState({ launchers: { ...state.launchers, loading: true } });
+  try {
+    const result = await window.api.launchersList();
+    setState({ launchers: { list: result.launchers, current: result.current, loading: false, busy: false } });
+  } catch {
+    setState({ launchers: { ...state.launchers, loading: false } });
+  }
 }
 
 function stopRingtonePlayback() {
@@ -3622,6 +3895,7 @@ window.api.onDeviceUpdate((device) => {
   const justConnected = device.status === "connected" && state.device.status !== "connected";
   setState({ device });
   if (justConnected && state.section === "ringtones") refreshRingtones();
+  if (justConnected && state.section === "settings") refreshLaunchers();
 });
 window.api.onOsSettingsUpdate((osSettings) => applyOsSettings(osSettings));
 window.api.onReposChanged((repos) => setState({ repos }));
@@ -3654,6 +3928,31 @@ window.api.onDeepLinkNavigate((nav) => {
 });
 window.api.onWindowMaximizedChange((maximized) => setState({ windowMaximized: maximized }));
 window.api.onMediaChanged(({ key, items }) => setState({ media: { ...state.media, [key]: items } }));
+// Covers both the silent startup check (see updater.js's
+// checkOnStartupIfEnabled) and actions.checkForUpdates' manual one — there's
+// exactly one place updater.js's progress ever lands, regardless of
+// which kicked it off. `wasManual` only affects whether a quiet "nothing to
+// do" result gets a toast — a background startup check finding nothing
+// shouldn't interrupt anyone, but a click on "Check for Updates" that comes
+// back empty-handed should say so.
+window.api.onUpdateStatus((status) => {
+  const wasManual = state.updateManualCheckBusy;
+  const stillChecking = status.state === "checking" || status.state === "downloading";
+  // "available" pops the confirmation dialog (startup check or manual
+  // click alike); it then stays up through downloading/installing.
+  setState({
+    updateStatus: status,
+    ...(stillChecking ? {} : { updateManualCheckBusy: false }),
+    // ...unless that exact version was skipped — then only an explicit
+    // "Check for Updates" click (wasManual) brings the dialog back. A newer
+    // release has a different version, so it prompts normally.
+    ...(status.state === "available" && (wasManual || !status.skipped) ? { updateModalOpen: true } : {}),
+  });
+  // The dialog already shows errors once it's open; a toast covers the rest
+  // (a failed check, e.g. offline or rate-limited).
+  if (status.state === "error" && !state.updateModalOpen) showToast(status.message || "Update check failed");
+  else if (status.state === "up-to-date" && wasManual) showToast("You're up to date");
+});
 
 document.addEventListener("dblclick", (e) => {
   if (e.target.closest("[data-titlebar]")) actions.winMaximize();
@@ -3663,7 +3962,7 @@ document.addEventListener("dblclick", (e) => {
 
 (async function boot() {
   const mediaKeys = ["photos", "screenshots", "zero", "videos"];
-  const [device, repos, windowMaximized, mediaSettings, osSettings, light, podcastSearchAvailable, ...mediaLists] = await Promise.all([
+  const [device, repos, windowMaximized, mediaSettings, osSettings, light, podcastSearchAvailable, updateSettings, ...mediaLists] = await Promise.all([
     window.api.deviceGet(),
     window.api.reposList(),
     window.api.windowIsMaximized(),
@@ -3671,6 +3970,7 @@ document.addEventListener("dblclick", (e) => {
     window.api.osSettingsGet(),
     window.api.lightStatus(),
     window.api.podcastsSearchAvailable(),
+    window.api.updateGetSettings(),
     ...mediaKeys.map((k) => window.api.mediaList(k)),
   ]);
   const media = {};
@@ -3686,6 +3986,8 @@ document.addEventListener("dblclick", (e) => {
     media,
     light,
     podcastSearchAvailable,
+    currentVersion: updateSettings.currentVersion,
+    autoUpdateEnabled: updateSettings.enabled,
   });
   applyOsSettings(osSettings);
 

@@ -94,6 +94,17 @@ async function getApkPath(serial, packageId) {
   return paths.find((p) => p.endsWith("base.apk")) || paths[0] || null;
 }
 
+// The device's ABI preference order and screen density, used to pick which
+// split APKs of a bundle to install.
+async function getDeviceProfile(serial) {
+  const abiOut = await run(["-s", serial, "shell", "getprop", "ro.product.cpu.abilist"], { allowFailure: true });
+  const abis = abiOut.stdout.trim().split(",").map((s) => s.trim()).filter(Boolean);
+  const denOut = await run(["-s", serial, "shell", "wm", "density"], { allowFailure: true });
+  // "Physical density: 440" (+ "Override density: N" if changed — the physical one is what splits target).
+  const m = /Physical density:\s*(\d+)/i.exec(denOut.stdout) || /density:\s*(\d+)/i.exec(denOut.stdout);
+  return { abis, density: m ? parseInt(m[1], 10) : 0 };
+}
+
 async function pullFile(serial, remotePath, localPath) {
   await run(["-s", serial, "pull", remotePath, localPath], { timeout: 60000 });
   return localPath;
@@ -136,10 +147,14 @@ async function listFiles(serial, remotePath) {
 // `-d` allows a version downgrade for debuggable builds; release-signed
 // builds still reject downgrades, which callers handle by uninstalling
 // first (see performInstall in main.js).
+//
+// `apkPath` may be an array (base APK + splits), which uses `install-multiple`.
 function install(serial, apkPath, onLine) {
   const { path: adbPath } = resolveAdbPath();
+  const paths = [].concat(apkPath);
+  const args = paths.length > 1 ? ["install-multiple", "-r", "-d", ...paths] : ["install", "-r", "-d", paths[0]];
   return new Promise((resolve, reject) => {
-    const child = spawn(adbPath, ["-s", serial, "install", "-r", "-d", apkPath]);
+    const child = spawn(adbPath, ["-s", serial, ...args]);
     let buffer = "";
     let stderrAll = "";
     const emit = (chunk) => {
@@ -289,12 +304,111 @@ async function setPackageHidden(serial, packageId, hidden) {
   }
 }
 
+// ---------- home launchers ----------
+
+const HOME_INTENT_ARGS = ["-a", "android.intent.action.MAIN", "-c", "android.intent.category.HOME"];
+const COMPONENT_RE = /^([A-Za-z0-9_.]+)\/([A-Za-z0-9_.$]+)$/;
+
+// Pulls "pkg/.Cls" component lines out of `cmd package query-activities
+// --brief` / `resolve-activity --brief` output, normalising ".Cls" to the
+// fully-qualified class name.
+function parseComponents(stdout) {
+  const out = [];
+  for (const line of stdout.split(/\r?\n/)) {
+    const m = COMPONENT_RE.exec(line.trim());
+    if (!m) continue;
+    const cls = m[2].startsWith(".") ? m[1] + m[2] : m[2];
+    out.push({ packageId: m[1], component: `${m[1]}/${cls}` });
+  }
+  return out;
+}
+
+// Every app that registers as a home screen (launcher), as
+// [{ packageId, component }].
+async function listLaunchers(serial) {
+  const { stdout } = await run(["-s", serial, "shell", "cmd", "package", "query-activities", "--brief", ...HOME_INTENT_ARGS]);
+  const seen = new Set();
+  return (
+    parseComponents(stdout)
+      // Settings' FallbackHome is Android's internal placeholder shown while
+      // the real launcher boots — not something to pick.
+      .filter((l) => !/\.FallbackHome$/.test(l.component))
+      .filter((l) => !seen.has(l.component) && seen.add(l.component))
+  );
+}
+
+// The launcher currently set as default, or null if none is (Android then
+// resolves to its own "choose a launcher" picker, package "android").
+async function getDefaultLauncher(serial) {
+  const { stdout } = await run(["-s", serial, "shell", "cmd", "package", "resolve-activity", "--brief", ...HOME_INTENT_ARGS], {
+    allowFailure: true,
+  });
+  const found = parseComponents(stdout).pop();
+  return found && found.packageId !== "android" ? found : null;
+}
+
+// Makes `component` the default home activity and brings the home screen up
+// so the switch is visible immediately. `component` must come from
+// listLaunchers (callers validate) — it's quoted for the device shell.
+//
+// Every *other* launcher is also force-stopped. Setting the default alone
+// isn't enough: a launcher that's already running (e.g. Luma, which also
+// runs an accessibility service) keeps itself in the foreground and
+// re-grabs the screen, so the phone looks like it never switched.
+// Force-stopping also unbinds its services until it's next launched.
+//
+// Side effect to undo: Android drops a force-stopped app's accessibility
+// services from `enabled_accessibility_services`, which would leave a
+// launcher like Luma without the permission it needs next time it's chosen.
+// So those entries are remembered in `savedA11y` ({ [packageId]: [service,
+// ...] }, persisted by the caller) before stopping, and re-enabled when that
+// launcher is selected again. Returns the updated savedA11y.
+async function setDefaultLauncher(serial, component, savedA11y = {}) {
+  if (!COMPONENT_RE.test(component)) throw new Error("Invalid launcher.");
+  const chosenPackage = component.split("/")[0];
+  const others = [...new Set((await listLaunchers(serial)).map((l) => l.packageId))].filter((p) => p !== chosenPackage);
+  const saved = { ...savedA11y };
+  const A11Y_KEY = "enabled_accessibility_services";
+  const splitList = (v) => (v ? v.split(":").filter(Boolean) : []);
+
+  const enabledBefore = splitList(await getSetting(serial, "secure", A11Y_KEY));
+  for (const pkg of others) {
+    const mine = enabledBefore.filter((s) => s.startsWith(`${pkg}/`));
+    if (mine.length) saved[pkg] = mine;
+  }
+
+  await run(["-s", serial, "shell", "cmd", "package", "set-home-activity", `'${component}'`]);
+  for (const pkg of others) {
+    if (!COMPONENT_RE.test(`${pkg}/x`)) continue;
+    await run(["-s", serial, "shell", "am", "force-stop", pkg], { allowFailure: true });
+  }
+
+  // Give the chosen launcher its accessibility services back, if we'd taken
+  // them away earlier. Values come from the device's own settings, but are
+  // still checked before going near a shell.
+  const toRestore = (saved[chosenPackage] || []).filter((s) => COMPONENT_RE.test(s));
+  if (toRestore.length) {
+    const now = splitList(await getSetting(serial, "secure", A11Y_KEY));
+    const merged = [...new Set([...now, ...toRestore])];
+    await putSetting(serial, "secure", A11Y_KEY, merged.join(":"));
+    await putSetting(serial, "secure", "accessibility_enabled", "1");
+    delete saved[chosenPackage];
+  }
+
+  await run(["-s", serial, "shell", "am", "start", ...HOME_INTENT_ARGS], { allowFailure: true });
+  return saved;
+}
+
 module.exports = {
+  listLaunchers,
+  getDefaultLauncher,
+  setDefaultLauncher,
   listDevices,
   getDeviceInfo,
   getInstalledVersion,
   listThirdPartyPackages,
   getApkPath,
+  getDeviceProfile,
   pullFile,
   pushFile,
   moveFile,

@@ -1,7 +1,7 @@
 {
     "name": "light-phone-manager",
     "productName": "Light Phone Manager",
-    "version": "1.2.0",
+    "version": "1.1.1",
     "description": "Manage sideloaded tools on your Light Phone 3 — track GitHub repos, install and update APKs, all with adb bundled in.",
     "main": "src/main/main.js",
     "author": "Light Phone Manager",
@@ -61,11 +61,17 @@
             "target": [
                 {
                     "target": "zip",
-                    "arch": ["x64", "arm64"]
+                    "arch": [
+                        "x64",
+                        "arm64"
+                    ]
                 },
                 {
                     "target": "dmg",
-                    "arch": ["x64", "arm64"]
+                    "arch": [
+                        "x64",
+                        "arm64"
+                    ]
                 }
             ],
             "sign": "./scripts/sign-mac.js",
@@ -79,7 +85,8 @@
                 },
                 {
                     "from": "resources/light-cli/darwin",
-                    "to": "light-cli/darwin"
+                    "to": "light-cli/darwin",
+                    "filter": ["**/*", "!**/__pycache__/**"]
                 }
             ]
         },
@@ -96,7 +103,8 @@
                 },
                 {
                     "from": "resources/light-cli/linux",
-                    "to": "light-cli/linux"
+                    "to": "light-cli/linux",
+                    "filter": ["**/*", "!**/__pycache__/**"]
                 }
             ]
         },
@@ -111,18 +119,19 @@
                 },
                 {
                     "from": "resources/light-cli/win32",
-                    "to": "light-cli/win32"
+                    "to": "light-cli/win32",
+                    "filter": ["**/*", "!**/__pycache__/**"]
                 }
             ]
         }
     },
     "dependencies": {
         "@ffmpeg-installer/ffmpeg": "^1.1.0",
-        "app-info-parser": "^1.1.6"
+        "app-info-parser": "^1.1.6",
+        "extract-zip": "^2.0.1"
     },
     "devDependencies": {
         "electron": "^35.7.5",
-        "electron-builder": "^24.13.3",
-        "extract-zip": "^2.0.1"
+        "electron-builder": "^24.13.3"
     }
 }
