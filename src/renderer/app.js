@@ -234,7 +234,7 @@ function avatar(r, size) {
 
 const state = {
   device: { status: "none", serial: null, model: null, androidVersion: null, freeBytes: null, totalBytes: null },
-  section: "tools", // "tools" | "media" | "install" | "settings" | "ringtones" | "podcasts" | "notes" | "lightos" | "marketplace"
+  section: "tools", // "tools" | "media" | "music" | "install" | "settings" | "ringtones" | "podcasts" | "notes" | "lightos" | "marketplace"
   settingsTab: "light", // "light" | "manager" | "about" — which tab of the Settings screen is showing
   repos: [],
   nav: "repos",
@@ -259,6 +259,8 @@ const state = {
   backupRunning: false,
   deviceRefreshing: false,
   deviceRebooting: false,
+  mirrorRunning: false, // scrcpy's phone-screen window is open (pushed by main via mirror:state)
+  mirrorStarting: false,
   currentVersion: "", // this app's own version, from update:getSettings at boot
   autoUpdateEnabled: true, // persisted setting — see the Settings screen toggle
   autoUpdateToggleBusy: false,
@@ -274,13 +276,30 @@ const state = {
   // gallery's own state, so the shared render/nav logic never needs to know
   // where the images came from.
   lightbox: null,
+  backupProgress: null, // { key, label, done, total } while a media backup is copying files, pushed by main
+  // The lightbox's Details side panel (gallery photos/videos only). Remembered
+  // across launches, like a photo viewer's "show info" toggle.
+  lightboxInfoOpen: localStorage.getItem("lpm.lightboxInfoOpen") === "1",
   confirmDialog: null, // { message, confirmLabel, danger }
   contextMenu: null, // { x, y, repoId }
   appLogs: null, // { repoId, lines: string[], loading, error }
   osSettings: { animationsOn: null, showExternalTools: null, chromiumAvailable: null, chromiumHidden: null }, // null = unknown (no device connected yet)
-  launchers: { list: [], current: null, loading: false, busy: false }, // home-screen apps on the phone, see renderLauncherRow
-  osSettingsBusy: {},// { animations?: bool, showExternalTools?: bool, chromium?: bool }
+  launchers: { list: [], current: null, loading: false, busy: false }, // home-screen apps on the phone, see renderLauncherRow  osSettingsBusy: {},// { animations?: bool, showExternalTools?: bool, chromium?: bool }
   osSettingsBaseline: null, // { animationsOn, showExternalTools } as first observed this device connection — the value LightOS is actually running with until a reboot
+  musicPath: "", // folder being shown, relative to the phone's Music folder ("" = Music itself)
+  music: { path: null, entries: [], totalAudio: null }, // last listing, see music.js listFolder
+  musicTotal: null, // audio files under Music (sidebar count); null = not checked yet
+  musicLoading: false,
+  musicError: null,
+  musicSelected: {}, // name -> true (checkboxes)
+  musicDetail: null, // name of the file open in the details pane
+  musicInfo: {}, // "<path>/<name>" -> full tags from music:info, or { loading } / { error }
+  musicProgress: null, // { verb, done, total, name } while copying, pushed by main
+  musicBusy: null, // e.g. "Deleting…"
+  musicNewFolder: null, // the inline "new folder" name field's text while it's open
+  musicRenaming: null, // name being renamed inline
+  musicRenameValue: "",
+  musicPlaying: null, // "<path>/<name>" loaded in musicAudio
   ringtones: { ringtones: [], alerts: [] },
   ringtonesLoading: false,
   ringtoneBusy: {}, // remoteFilename -> bool ("uploading"/"restoring")
@@ -465,6 +484,11 @@ function renderTopBar() {
       }
       ${
         d.status === "connected"
+          ? `<button data-action="toggleMirror" title="${state.mirrorRunning ? "Close the phone screen window" : "View & control your phone's screen (scrcpy)"}" aria-label="View and control phone screen" ${state.mirrorStarting ? "disabled" : ""} style="background:${state.mirrorRunning ? "rgba(255,255,255,0.16)" : "rgba(255,255,255,0.06)"};border:1px solid ${state.mirrorRunning ? "rgba(255,255,255,0.6)" : "rgba(255,255,255,0.25)"};color:#fff;width:30px;height:28px;border-radius:6px;display:flex;align-items:center;justify-content:center;padding:0;cursor:${state.mirrorStarting ? "default" : "pointer"};opacity:${state.mirrorStarting ? 0.5 : 1}" onmouseover="if(!this.disabled)this.style.background='rgba(255,255,255,0.12)'" onmouseout="this.style.background='${state.mirrorRunning ? "rgba(255,255,255,0.16)" : "rgba(255,255,255,0.06)"}'">${screenIcon()}</button>`
+          : ""
+      }
+      ${
+        d.status === "connected"
           ? `<button data-action="rebootDevice" ${state.deviceRebooting ? "disabled" : ""} style="background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.25);color:#fff;font-size:12px;font-weight:600;padding:6px 14px;border-radius:6px;cursor:${state.deviceRebooting ? "default" : "pointer"};opacity:${state.deviceRebooting ? 0.5 : 1};white-space:nowrap" onmouseover="if(!this.disabled)this.style.background='rgba(255,255,255,0.12)'" onmouseout="this.style.background='rgba(255,255,255,0.06)'">${state.deviceRebooting ? "Rebooting…" : "Reboot Phone"}</button>`
           : ""
       }
@@ -476,6 +500,12 @@ function renderTopBar() {
       <button data-action="winClose" title="Close" class="winbtn close">&#10005;</button>
     </div>
   </div>`;
+}
+
+// Phone glyph for the "View & control phone" (scrcpy) button: a portrait
+// handset with its screen area filled in.
+function screenIcon() {
+  return `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2.5"/><rect x="8.5" y="5" width="7" height="11" rx="0.5" fill="currentColor" stroke="none" opacity="0.45"/><line x1="11" y1="19" x2="13" y2="19"/></svg>`;
 }
 
 // Circular-arrow refresh glyph; spins (same lp-spin keyframes the toggle
@@ -535,6 +565,10 @@ function renderSidebar() {
       </div>`;
       })
       .join("")}
+    <div data-action="openMusic" style="display:flex;align-items:center;justify-content:space-between;padding:6px 22px;cursor:pointer">
+      <span style="font-size:15px;font-weight:700;color:${state.section === "music" ? "#fff" : "rgba(255,255,255,0.55)"};text-decoration:${state.section === "music" ? "underline" : "none"}">Music</span>
+      <span style="font-size:12px;color:rgba(255,255,255,0.3)">${state.musicTotal != null ? state.musicTotal : ""}</span>
+    </div>
     <div data-action="openPodcasts" style="display:flex;align-items:center;justify-content:space-between;padding:6px 22px;cursor:pointer">
       <span style="font-size:15px;font-weight:700;color:${state.section === "podcasts" ? "#fff" : "rgba(255,255,255,0.55)"};text-decoration:${state.section === "podcasts" ? "underline" : "none"}">Podcasts</span>
       <span style="font-size:12px;color:rgba(255,255,255,0.3)">${state.podcasts.length}</span>
@@ -712,15 +746,17 @@ function renderList() {
     .join("");
 
   return `
-  <div data-scroll-key="tools-${esc(state.nav)}" style="width:350px;flex-shrink:0;display:flex;flex-direction:column;overflow-y:auto">
+  <div style="width:350px;flex-shrink:0;display:flex;flex-direction:column;min-height:0">
     <div style="padding:22px 24px 14px;display:flex;align-items:center;gap:8px;flex-shrink:0">
       <div style="font-size:32px;font-weight:500;color:#fff;letter-spacing:-0.01em">${state.nav === "installed" ? "Installed" : "Repos"}</div>
       <div style="font-size:15px;font-weight:600;color:rgba(255,255,255,0.3)">${list.length}</div>
       <div style="flex:1"></div>
       ${state.nav === "installed" ? "" : `<button data-action="openAddRepo" title="Add repo" style="background:#fff;color:#000;border:none;border-radius:8px;width:28px;height:28px;font-size:18px;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;line-height:1;flex-shrink:0">+</button>`}
     </div>
-    ${items}
-    ${list.length === 0 ? `<div style="padding:40px 20px;text-align:center;font-size:13px;color:rgba(255,255,255,0.35)">No tools in this view</div>` : ""}
+    <div data-scroll-key="tools-${esc(state.nav)}" style="flex:1;min-height:0;overflow-y:auto">
+      ${items}
+      ${list.length === 0 ? `<div style="padding:40px 20px;text-align:center;font-size:13px;color:rgba(255,255,255,0.35)">No tools in this view</div>` : ""}
+    </div>
   </div>`;
 }
 
@@ -900,20 +936,20 @@ function renderNoteRow(n) {
 function renderNotesListPane() {
   const notes = state.notes;
   return `
-  <div data-scroll-key="notes-list" style="width:350px;flex-shrink:0;display:flex;flex-direction:column;overflow-y:auto">
+  <div style="width:350px;flex-shrink:0;display:flex;flex-direction:column;min-height:0">
     <div style="padding:22px 24px 14px;display:flex;align-items:center;gap:8px;flex-shrink:0">
       <div style="font-size:32px;font-weight:500;color:#fff;letter-spacing:-0.01em">Notes</div>
       <div style="font-size:15px;font-weight:600;color:rgba(255,255,255,0.3)">${notes.length}</div>
       <div style="flex:1"></div>
       <button data-action="addNote" title="New note" style="background:#fff;color:#000;border:none;border-radius:8px;width:28px;height:28px;font-size:18px;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;line-height:1;flex-shrink:0">+</button>
     </div>
-    ${
+    <div data-scroll-key="notes-list" style="flex:1;min-height:0;overflow-y:auto">${
       state.notesLoading
         ? `<div style="padding:12px 24px;font-size:13px;color:rgba(255,255,255,0.4)">Loading…</div>`
         : notes.length === 0
         ? `<div style="padding:40px 20px;text-align:center;font-size:13px;color:rgba(255,255,255,0.35)">No notes yet</div>`
         : notes.map(renderNoteRow).join("")
-    }
+    }</div>
   </div>`;
 }
 
@@ -1075,7 +1111,7 @@ function renderContactsListPane() {
   const contacts = state.contacts;
   const list = filteredContacts();
   return `
-  <div data-scroll-key="contacts-list" style="width:350px;flex-shrink:0;display:flex;flex-direction:column;overflow-y:auto">
+  <div style="width:350px;flex-shrink:0;display:flex;flex-direction:column;min-height:0">
     <div style="padding:22px 24px 14px;flex-shrink:0">
       <div style="display:flex;align-items:center;gap:8px;margin-bottom:14px">
         <div style="font-size:32px;font-weight:500;color:#fff;letter-spacing:-0.01em">Contacts</div>
@@ -1095,7 +1131,7 @@ function renderContactsListPane() {
       </div>
       <input data-bind="contactsQuery" data-role="contactsSearchInput" value="${esc(state.contactsQuery)}" placeholder="Search contacts…" style="width:100%;background:transparent;border:none;border-bottom:1px solid rgba(255,255,255,0.2);color:#fff;font-size:15px;padding:6px 0;outline:none">
     </div>
-    <div data-role="contactsResults">${renderContactsResultsBody(list)}</div>
+    <div data-role="contactsResults" data-scroll-key="contacts-list" style="flex:1;min-height:0;overflow-y:auto">${renderContactsResultsBody(list)}</div>
   </div>`;
 }
 
@@ -1200,6 +1236,21 @@ function renderMediaTile(p, i, kind) {
   </div>`;
 }
 
+// The media header's status line: live backup progress while files are
+// being copied, otherwise where backups go.
+function backupStatusHtml(hasDir) {
+  const p = state.backupProgress;
+  if (p) {
+    return `<span style="color:#fff;font-weight:600">Backing up ${esc(p.label.toLowerCase())}… ${p.done} of ${p.total}</span>`;
+  }
+  return hasDir ? `Backing up to <span style="color:#fff;font-weight:600">${esc(state.mediaBackupDir)}</span>` : "No backup folder set";
+}
+
+function patchBackupProgress() {
+  const el = document.querySelector("[data-backup-progress]");
+  if (el) el.innerHTML = backupStatusHtml(!!state.mediaBackupDir);
+}
+
 function renderMediaView() {
   const mediaType = currentMediaType();
   const items = currentMediaItems();
@@ -1220,7 +1271,13 @@ function renderMediaView() {
     body = `
     <div style="flex:1;display:flex;align-items:center;justify-content:center">
       <div style="text-align:center;font-size:13px;color:rgba(255,255,255,0.35);max-width:320px;line-height:1.6">
-        ${notConnected ? `No ${esc(mediaType.label.toLowerCase())} backed up yet — connect your Light Phone 3 to back them up.` : "Nothing found yet. Try Back up now."}
+        ${
+          state.backupProgress
+            ? `Backing up from your Light Phone… ${esc(mediaType.label.toLowerCase())} will appear here as they're copied.`
+            : notConnected
+            ? `No ${esc(mediaType.label.toLowerCase())} backed up yet — connect your Light Phone 3 to back them up.`
+            : "Nothing found yet. Try Back up now."
+        }
       </div>
     </div>`;
   } else {
@@ -1241,8 +1298,8 @@ function renderMediaView() {
       </div>
       <div style="flex:1"></div>
       <div style="display:flex;align-items:center;gap:14px;min-width:0">
-        <div style="min-width:0;font-size:12px;color:rgba(255,255,255,0.45);overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${hasDir ? esc(state.mediaBackupDir) : ""}">
-          ${hasDir ? `Backing up to <span style="color:#fff;font-weight:600">${esc(state.mediaBackupDir)}</span>` : "No backup folder set"}
+        <div data-backup-progress style="min-width:0;font-size:12px;color:rgba(255,255,255,0.45);overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${hasDir ? esc(state.mediaBackupDir) : ""}">
+          ${backupStatusHtml(hasDir)}
         </div>
         <div style="display:flex;align-items:center;gap:10px;flex-shrink:0">
           ${
@@ -1253,7 +1310,10 @@ function renderMediaView() {
           <button data-action="chooseMediaBackupDir" style="background:transparent;border:none;color:rgba(255,255,255,0.5);font-size:12px;cursor:pointer;text-decoration:underline;padding:0">${hasDir ? "Change…" : "Choose Folder…"}</button>
           ${
             hasDir
-              ? `<button data-action="backupMediaNow" ${notConnected || state.backupRunning ? "disabled" : ""} style="background:transparent;border:1px solid rgba(255,255,255,0.2);color:${notConnected ? "rgba(255,255,255,0.3)" : "#fff"};font-size:12px;font-weight:600;padding:6px 12px;border-radius:6px;cursor:${notConnected || state.backupRunning ? "default" : "pointer"}">${state.backupRunning ? "Backing up…" : "Back up now"}</button>`
+              ? (() => {
+                  const busy = state.backupRunning || !!state.backupProgress;
+                  return `<button data-action="backupMediaNow" ${notConnected || busy ? "disabled" : ""} style="background:transparent;border:1px solid rgba(255,255,255,0.2);color:${notConnected || busy ? "rgba(255,255,255,0.3)" : "#fff"};font-size:12px;font-weight:600;padding:6px 12px;border-radius:6px;cursor:${notConnected || busy ? "default" : "pointer"}">${busy ? "Backing up…" : "Back up now"}</button>`;
+                })()
               : ""
           }
         </div>
@@ -1268,24 +1328,206 @@ function renderMediaView() {
 // screenshot gallery (see openMediaLightbox/openMarketplaceLightbox). Called
 // once from the shared overlay list in render(), not per-view, so it stays
 // on screen (and keyboard nav keeps working) across whatever's underneath.
+const LIGHTBOX_INFO_WIDTH = 320;
+
 function renderLightbox() {
   const lb = state.lightbox;
   if (!lb) return "";
   const item = lb.items[lb.index];
   if (!item) return "";
   const isVideo = item.kind === "video";
+  // The Details panel is only for gallery files (they have a mediaKey);
+  // Marketplace screenshots have nothing to show there.
+  const hasInfo = !!item.mediaKey;
+  const infoOpen = hasInfo && state.lightboxInfoOpen;
+  const panelW = infoOpen ? LIGHTBOX_INFO_WIDTH : 0;
+  const maxW = infoOpen ? `calc(100vw - ${panelW + 140}px)` : "88vw";
   const border = item.bordered ? "border:1px solid rgba(255,255,255,0.5);" : "";
   const mediaEl = isVideo
-    ? `<video data-lightbox-img data-action="lightboxNoop" src="${esc(item.url)}" controls autoplay style="max-width:88vw;max-height:80vh;background:#000;${border}border-radius:8px;box-shadow:0 20px 60px rgba(0,0,0,0.6)"></video>`
-    : `<img data-lightbox-img data-action="lightboxNoop" src="${esc(item.url)}" style="max-width:88vw;max-height:80vh;object-fit:contain;${border}border-radius:8px;box-shadow:0 20px 60px rgba(0,0,0,0.6)">`;
+    ? `<video data-lightbox-img data-action="lightboxNoop" src="${esc(item.url)}" controls autoplay style="max-width:${maxW};max-height:80vh;background:#000;${border}border-radius:8px;box-shadow:0 20px 60px rgba(0,0,0,0.6)"></video>`
+    : `<img data-lightbox-img data-action="lightboxNoop" src="${esc(item.url)}" style="max-width:${maxW};max-height:80vh;object-fit:contain;${border}border-radius:8px;box-shadow:0 20px 60px rgba(0,0,0,0.6)">`;
+  const iconBtn = "position:absolute;top:20px;background:transparent;border:none;cursor:pointer;line-height:1;padding:6px;border-radius:6px";
+  const infoIcon = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>`;
   return `
-  <div data-lightbox data-action="closeLightbox" style="position:fixed;inset:0;background:rgba(0,0,0,0.92);display:flex;align-items:center;justify-content:center;z-index:30">
+  <div data-lightbox data-action="closeLightbox" style="position:fixed;inset:0;background:rgba(0,0,0,0.92);display:flex;align-items:center;justify-content:center;padding-right:${panelW}px;z-index:30">
     ${mediaEl}
-    <button data-action="closeLightbox" title="Close" style="position:absolute;top:20px;right:24px;background:transparent;border:none;color:rgba(255,255,255,0.7);font-size:20px;cursor:pointer;line-height:1;padding:6px">&#10005;</button>
+    ${
+      infoOpen
+        ? `<div data-lightbox-info data-action="lightboxNoop" style="position:absolute;top:0;right:0;bottom:0;width:${panelW}px;background:#0a0a0a;border-left:1px solid rgba(255,255,255,0.08);overflow-y:auto;padding:68px 22px 24px;cursor:default">${renderMediaInfoContent(item)}</div>`
+        : ""
+    }
+    ${
+      hasInfo
+        ? `<button data-action="toggleLightboxInfo" title="${infoOpen ? "Hide details" : "Show details"} (I)" style="${iconBtn};right:64px;display:flex;color:${infoOpen ? "#fff" : "rgba(255,255,255,0.7)"};background:${infoOpen ? "rgba(255,255,255,0.12)" : "transparent"}">${infoIcon}</button>`
+        : ""
+    }
+    <button data-action="closeLightbox" title="Close" style="${iconBtn};right:24px;color:rgba(255,255,255,0.7);font-size:20px">&#10005;</button>
     ${lb.items.length > 1 ? `<button data-action="lightboxPrev" title="Previous" style="position:absolute;left:20px;top:50%;transform:translateY(-50%);background:transparent;border:none;color:rgba(255,255,255,0.7);font-size:28px;cursor:pointer;padding:10px">&#8249;</button>` : ""}
-    ${lb.items.length > 1 ? `<button data-action="lightboxNext" title="Next" style="position:absolute;right:20px;top:50%;transform:translateY(-50%);background:transparent;border:none;color:rgba(255,255,255,0.7);font-size:28px;cursor:pointer;padding:10px">&#8250;</button>` : ""}
-    ${!isVideo && item.name ? `<div data-lightbox-caption data-action="lightboxNoop" style="position:absolute;bottom:22px;left:50%;transform:translateX(-50%);font-size:12px;color:rgba(255,255,255,0.55)">${esc(item.name)}</div>` : ""}
+    ${lb.items.length > 1 ? `<button data-action="lightboxNext" title="Next" style="position:absolute;right:${panelW + 20}px;top:50%;transform:translateY(-50%);background:transparent;border:none;color:rgba(255,255,255,0.7);font-size:28px;cursor:pointer;padding:10px">&#8250;</button>` : ""}
+    ${!isVideo && item.name && !infoOpen ? `<div data-lightbox-caption data-action="lightboxNoop" style="position:absolute;bottom:22px;left:50%;transform:translateX(-50%);font-size:12px;color:rgba(255,255,255,0.55)">${esc(item.name)}</div>` : ""}
   </div>`;
+}
+
+// ---------- gallery file details (lightbox Details panel) ----------
+
+// Per-session cache of what main's mediaInfo.js read for each file, keyed
+// "<mediaKey>/<name>": the info object, or { error } if it couldn't be read.
+const mediaInfoCache = new Map();
+const mediaInfoPending = new Set();
+
+function mediaInfoKey(item) {
+  return `${item.mediaKey}/${item.name}`;
+}
+
+// Fetches the current lightbox item's details if the panel is open and they
+// aren't cached yet, then patches the panel in place once they arrive.
+function ensureLightboxMediaInfo() {
+  const lb = state.lightbox;
+  const item = lb && lb.items[lb.index];
+  if (!item || !item.mediaKey || !state.lightboxInfoOpen) return;
+  const key = mediaInfoKey(item);
+  if (mediaInfoCache.has(key) || mediaInfoPending.has(key)) return;
+  mediaInfoPending.add(key);
+  window.api
+    .mediaInfo(item.mediaKey, item.name)
+    .then((info) => mediaInfoCache.set(key, info))
+    .catch((err) => mediaInfoCache.set(key, { error: err.message || "Couldn't read this file's details." }))
+    .finally(() => {
+      mediaInfoPending.delete(key);
+      patchLightboxInfo();
+    });
+}
+
+function patchLightboxInfo() {
+  const lb = state.lightbox;
+  const item = lb && lb.items[lb.index];
+  const panel = document.querySelector("[data-lightbox-info]");
+  if (item && panel) panel.innerHTML = renderMediaInfoContent(item);
+}
+
+function formatFileSize(bytes) {
+  if (!isFinite(bytes)) return "";
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ["KB", "MB", "GB"];
+  let v = bytes / 1024;
+  let u = 0;
+  while (v >= 1024 && u < units.length - 1) {
+    v /= 1024;
+    u++;
+  }
+  return `${v >= 100 ? Math.round(v) : v.toFixed(1)} ${units[u]}`;
+}
+
+// "2026-06-05T18:02:10" is wall-clock time (see mediaInfo.js), so build the
+// Date from its parts in local time rather than letting Date parse/shift it.
+function parseWallClock(s) {
+  const m = typeof s === "string" && s.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})/);
+  return m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]) : null;
+}
+
+function formatExposure(t) {
+  if (t >= 1) return `${Math.round(t * 10) / 10} s`;
+  return `1/${Math.round(1 / t)} s`;
+}
+
+function trimNumber(n, digits = 1) {
+  return String(Math.round(n * 10 ** digits) / 10 ** digits);
+}
+
+function renderMediaInfoContent(item) {
+  const info = mediaInfoCache.get(mediaInfoKey(item));
+  const heading = `<div style="font-size:15px;font-weight:700;color:#fff;margin-bottom:18px">Details</div>`;
+  if (!info) return `${heading}<div style="font-size:13px;color:rgba(255,255,255,0.4)">Reading file…</div>`;
+  if (info.error) return `${heading}<div style="font-size:13px;color:#f5a623;line-height:1.5">${esc(info.error)}</div>`;
+
+  const section = (title, rows) => {
+    const body = rows.filter((r) => r && r[1]).map(([label, value]) => `
+      <div style="display:flex;gap:12px;padding:5px 0;font-size:13px;line-height:1.45">
+        <div style="width:84px;flex-shrink:0;color:rgba(255,255,255,0.45)">${label}</div>
+        <div style="flex:1;min-width:0;color:#fff;overflow-wrap:anywhere">${value}</div>
+      </div>`).join("");
+    return body
+      ? `<div style="margin-bottom:20px"><div style="font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:rgba(255,255,255,0.4);margin-bottom:6px">${title}</div>${body}</div>`
+      : "";
+  };
+
+  // When it was taken, big at the top — the thing people most often want.
+  let taken = "";
+  const d = parseWallClock(info.takenAt);
+  if (d) {
+    const date = d.toLocaleDateString(undefined, { weekday: "long", year: "numeric", month: "long", day: "numeric" });
+    const time = d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+    const zone = info.takenAtOffset ? ` <span style="color:rgba(255,255,255,0.45)">(UTC${esc(info.takenAtOffset)})</span>` : "";
+    const note =
+      info.takenAtSource === "filename"
+        ? "Based on the file name. The file itself doesn't record when it was taken."
+        : info.takenAtSource === "file"
+        ? "Based on the file's date. The file doesn't record when it was taken."
+        : "";
+    taken = `
+      <div style="margin-bottom:22px">
+        <div style="font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:rgba(255,255,255,0.4);margin-bottom:6px">${item.kind === "video" ? "Recorded" : "Taken"}</div>
+        <div style="font-size:15px;font-weight:600;color:#fff">${esc(date)}</div>
+        <div style="font-size:13px;color:rgba(255,255,255,0.75);margin-top:2px">${esc(time)}${zone}</div>
+        ${note ? `<div style="font-size:11.5px;color:rgba(255,255,255,0.35);margin-top:6px;line-height:1.45">${note}</div>` : ""}
+      </div>`;
+  }
+
+  const dims = info.width && info.height ? `${info.width} × ${info.height}` : "";
+  const mp = info.width && info.height && item.kind !== "video" ? ` <span style="color:rgba(255,255,255,0.45)">· ${trimNumber((info.width * info.height) / 1e6)} MP</span>` : "";
+  const file = section("File", [
+    ["Name", esc(info.name)],
+    [item.kind === "video" ? "Resolution" : "Dimensions", dims ? `${dims}${mp}` : ""],
+    ["Size", esc(formatFileSize(info.size))],
+    ["Format", esc(info.format || "")],
+  ]);
+
+  let video = "";
+  if (item.kind === "video") {
+    const fps = info.frameRate ? (Math.abs(info.frameRate - Math.round(info.frameRate)) < 0.2 ? Math.round(info.frameRate) : trimNumber(info.frameRate, 2)) : null;
+    const bitrate = info.bitrate ? (info.bitrate >= 1e6 ? `${trimNumber(info.bitrate / 1e6)} Mbps` : `${Math.round(info.bitrate / 1e3)} kbps`) : "";
+    const audio = info.audioCodec ? `${info.audioCodec}${info.audioSampleRate ? ` · ${trimNumber(info.audioSampleRate / 1000)} kHz` : ""}` : "";
+    video = section("Video", [
+      ["Length", info.durationSec ? esc(formatDuration(info.durationSec)) : ""],
+      ["Frame rate", fps ? `${fps} fps` : ""],
+      ["Codec", esc(info.videoCodec || "")],
+      ["Audio", esc(audio)],
+      ["Bitrate", esc(bitrate)],
+    ]);
+  }
+
+  const settings = [
+    info.fNumber ? `ƒ/${trimNumber(info.fNumber)}` : "",
+    info.exposureTime ? formatExposure(info.exposureTime) : "",
+    info.iso ? `ISO ${info.iso}` : "",
+  ].filter(Boolean).join(" · ");
+  const focal = info.focalLength
+    ? `${trimNumber(info.focalLength)} mm${info.focalLength35 ? ` <span style="color:rgba(255,255,255,0.45)">(${info.focalLength35} mm equiv.)</span>` : ""}`
+    : "";
+  const camera = section("Camera", [
+    ["Camera", esc(info.camera || "")],
+    ["Lens", esc(info.lens || "")],
+    ["Settings", esc(settings)],
+    ["Focal length", focal],
+    ["Flash", typeof info.flash === "boolean" ? (info.flash ? "Fired" : "Off") : ""],
+    ["Software", esc(info.software || "")],
+  ]);
+
+  let location = "";
+  if (info.location) {
+    const { lat, lon, altitude } = info.location;
+    location = `
+      <div style="margin-bottom:20px">
+        <div style="font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:rgba(255,255,255,0.4);margin-bottom:6px">Location</div>
+        <div style="font-size:13px;color:#fff">${lat.toFixed(5)}, ${lon.toFixed(5)}</div>
+        ${typeof altitude === "number" ? `<div style="font-size:12px;color:rgba(255,255,255,0.45);margin-top:2px">Altitude ${Math.round(altitude)} m</div>` : ""}
+        <button data-action="openMediaLocation" data-lat="${lat}" data-lon="${lon}" style="margin-top:10px;background:transparent;border:1px solid rgba(255,255,255,0.25);color:#fff;font-size:12px;font-weight:600;padding:6px 12px;border-radius:6px;cursor:pointer">Open in Map</button>
+      </div>`;
+  }
+
+  const showBtn = `<button data-action="showMediaInFolder" data-key="${esc(item.mediaKey)}" data-name="${esc(item.name)}" style="background:transparent;border:1px solid rgba(255,255,255,0.25);color:#fff;font-size:12px;font-weight:600;padding:7px 14px;border-radius:6px;cursor:pointer">Show in Folder</button>`;
+
+  return `${heading}${taken}${file}${video}${camera}${location}${showBtn}`;
 }
 
 // Swaps the lightbox's <img> src/caption in place instead of going through
@@ -1334,6 +1576,8 @@ function patchLightboxImage() {
   const caption = overlay.querySelector("[data-lightbox-caption]");
   if (img) img.src = item.url;
   if (caption) caption.textContent = item.name || "";
+  patchLightboxInfo();
+  ensureLightboxMediaInfo();
   return true;
 }
 
@@ -1464,8 +1708,8 @@ function renderSettingsView() {
   const tab = SETTINGS_TABS.some((t) => t.id === state.settingsTab) ? state.settingsTab : "light";
   const body = tab === "manager" ? renderManagerSettingsTab() : tab === "about" ? renderAboutContent() : renderLightPhoneSettingsTab();
   return `
-  <div style="flex:1;overflow-y:auto" data-scroll-key="settings-${tab}">
-    <div style="padding:22px 24px 0">
+  <div style="flex:1;min-width:0;display:flex;flex-direction:column;min-height:0">
+    <div style="padding:22px 24px 0;flex-shrink:0">
       <div style="font-size:32px;font-weight:500;color:#fff;letter-spacing:-0.01em">Settings</div>
       <div style="display:flex;gap:26px;margin-top:18px;border-bottom:1px solid rgba(255,255,255,0.1)">
         ${SETTINGS_TABS.map(
@@ -1476,8 +1720,10 @@ function renderSettingsView() {
         ).join("")}
       </div>
     </div>
-    <div style="padding:12px 24px 60px;max-width:640px">
-      ${body}
+    <div data-scroll-key="settings-${tab}" style="flex:1;min-height:0;overflow-y:auto">
+      <div style="padding:12px 24px 60px;max-width:640px">
+        ${body}
+      </div>
     </div>
   </div>`;
 }
@@ -1795,6 +2041,11 @@ function renderAboutContent() {
       url: "https://developer.android.com/tools/releases/platform-tools",
     },
     {
+      name: "scrcpy",
+      note: "By Genymobile and Romain Vimont. Its server is bundled to stream your Light Phone 3's screen to this computer and take your mouse and keyboard input (the phone button next to Reboot Phone). Licensed under the Apache License 2.0.",
+      url: "https://github.com/Genymobile/scrcpy",
+    },
+    {
       name: "Electron",
       note: "The application shell this tool is built on.",
       url: "https://www.electronjs.org",
@@ -1924,10 +2175,11 @@ function renderRingtonesView() {
   const notConnected = state.device.status !== "connected";
   const { ringtones, alerts } = state.ringtones;
   return `
-  <div data-scroll-key="ringtones" style="flex:1;overflow-y:auto">
-    <div style="padding:22px 24px 8px">
+  <div style="flex:1;min-width:0;display:flex;flex-direction:column;min-height:0">
+    <div style="padding:22px 24px 8px;flex-shrink:0">
       <div style="font-size:32px;font-weight:500;color:#fff;letter-spacing:-0.01em">Ringtones &amp; Alerts</div>
     </div>
+    <div data-scroll-key="ringtones" style="flex:1;min-height:0;overflow-y:auto">
     <div style="padding:8px 24px 60px;max-width:760px">
       ${
         notConnected
@@ -1937,12 +2189,556 @@ function renderRingtonesView() {
           : `${renderRingtoneTable(null, ringtones)}${renderRingtoneTable("Messages", alerts)}`
       }
     </div>
+    </div>
   </div>`;
 }
 
 function deleteIcon() {
   return `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg>`;
 }
+
+/* ---------- Music (the phone's Music folder, see src/main/music.js) ---------- */
+
+// One shared player for previewing tracks, kept outside the DOM so the
+// constant full re-renders don't restart it (same reason as ringtoneAudio).
+const musicAudio = new Audio();
+musicAudio.addEventListener("ended", () => setState({ musicPlaying: null }));
+musicAudio.addEventListener("play", () => render());
+musicAudio.addEventListener("pause", () => render());
+musicAudio.addEventListener("timeupdate", patchMusicTime);
+musicAudio.addEventListener("loadedmetadata", patchMusicTime);
+
+function musicKey(rel, name) {
+  return rel ? `${rel}/${name}` : name;
+}
+
+function formatFileSize(bytes) {
+  if (bytes == null) return "";
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ["KB", "MB", "GB"];
+  let v = bytes / 1024;
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  return `${v < 10 ? v.toFixed(1) : Math.round(v)} ${units[i]}`;
+}
+
+function folderIcon(size = 16) {
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>`;
+}
+
+function folderPlusIcon() {
+  return `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path><line x1="12" y1="11" x2="12" y2="17"></line><line x1="9" y1="14" x2="15" y2="14"></line></svg>`;
+}
+
+function folderUploadIcon() {
+  return `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path><polyline points="9 14 12 11 15 14"></polyline><line x1="12" y1="11" x2="12" y2="18"></line></svg>`;
+}
+
+function musicNoteIcon(size = 16) {
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg>`;
+}
+
+function fileIcon(size = 16) {
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>`;
+}
+
+function pauseIcon() {
+  return `<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"></rect><rect x="14" y="4" width="4" height="16" rx="1"></rect></svg>`;
+}
+
+function checkbox(checked, attrs) {
+  return `<div ${attrs} style="width:16px;height:16px;border-radius:4px;border:1.5px solid ${checked ? "#fff" : "rgba(255,255,255,0.3)"};background:${checked ? "#fff" : "transparent"};display:flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0">${
+    checked ? `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>` : ""
+  }</div>`;
+}
+
+function musicSelectedNames() {
+  return Object.keys(state.musicSelected).filter((n) => state.musicSelected[n]);
+}
+
+// Shown in the Title column: the track's tagged title when it has one (with
+// the file name under it), otherwise the file name.
+function musicDisplayTitle(e) {
+  const stem = e.name.replace(/\.[^.]+$/, "");
+  return e.title && e.title !== stem ? e.title : null;
+}
+
+const MUSIC_COLUMNS = "28px 26px minmax(0,2.4fr) minmax(0,1.3fr) minmax(0,1.3fr) 56px 70px";
+
+function renderMusicRow(e) {
+  const rel = state.musicPath;
+  const selected = !!state.musicSelected[e.name];
+  const open = e.type === "file" && state.musicDetail === e.name;
+  const playing = e.type === "file" && state.musicPlaying === musicKey(rel, e.name) && !musicAudio.paused;
+  const renaming = state.musicRenaming === e.name;
+  const title = e.type === "file" ? musicDisplayTitle(e) : null;
+  const icon = e.type === "dir" ? folderIcon() : e.audio ? musicNoteIcon() : fileIcon();
+  const muted = "rgba(255,255,255,0.45)";
+  const nameCell = renaming
+    ? `<input data-bind="musicRenameValue" data-music-field="rename" data-autofocus value="${esc(state.musicRenameValue)}" style="width:100%;background:transparent;border:none;border-bottom:1px solid rgba(255,255,255,0.5);color:#fff;font-size:14px;padding:3px 0;outline:none">`
+    : title
+    ? `<div style="font-size:14px;font-weight:600;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(title)}</div>
+       <div style="font-size:11px;color:rgba(255,255,255,0.35);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(e.name)}</div>`
+    : `<div style="font-size:14px;font-weight:600;color:${e.type === "file" && !e.audio ? "rgba(255,255,255,0.7)" : "#fff"};white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(e.name)}</div>`;
+  const cell = (v) => `<div style="font-size:13px;color:${muted};white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(v || "")}</div>`;
+  return `
+  <div ${renaming ? "" : `data-action="musicOpen" data-name="${esc(e.name)}"`} title="${esc(e.name)}" style="display:grid;grid-template-columns:${MUSIC_COLUMNS};align-items:center;gap:10px;padding:7px 14px;margin:0 10px 1px;border-radius:10px;cursor:pointer;background:${open ? "rgba(255,255,255,0.1)" : selected ? "rgba(255,255,255,0.05)" : "transparent"}" onmouseover="this.style.background='${open ? "rgba(255,255,255,0.1)" : "rgba(255,255,255,0.06)"}'" onmouseout="this.style.background='${open ? "rgba(255,255,255,0.1)" : selected ? "rgba(255,255,255,0.05)" : "transparent"}'">
+    ${checkbox(selected, `data-action="musicToggleSelect" data-name="${esc(e.name)}" title="Select"`)}
+    <div style="color:${playing ? "#fff" : "rgba(255,255,255,0.55)"};display:flex">${playing ? musicNoteIcon() : icon}</div>
+    <div style="min-width:0">${nameCell}</div>
+    ${e.type === "dir" ? cell(`${e.items} item${e.items === 1 ? "" : "s"}`) : cell(e.artist)}
+    ${e.type === "dir" ? cell("") : cell(e.album)}
+    <div style="font-size:13px;color:${muted};text-align:right">${e.durationMs ? formatDuration(e.durationMs / 1000) : ""}</div>
+    <div style="font-size:12px;color:${muted};text-align:right;white-space:nowrap">${e.type === "file" ? formatFileSize(e.size) : ""}</div>
+  </div>`;
+}
+
+function renderMusicBreadcrumbs() {
+  const parts = state.musicPath ? state.musicPath.split("/") : [];
+  const crumbs = [{ label: "Music", path: "" }, ...parts.map((p, i) => ({ label: p, path: parts.slice(0, i + 1).join("/") }))];
+  return crumbs
+    .map((c, i) => {
+      const last = i === crumbs.length - 1;
+      return `<span ${last ? "" : `data-action="musicGo" data-path="${esc(c.path)}"`} style="font-size:13px;font-weight:600;color:${last ? "#fff" : "rgba(255,255,255,0.5)"};cursor:${last ? "default" : "pointer"};white-space:nowrap;${last ? "" : "text-decoration:underline"}">${esc(c.label)}</span>`;
+    })
+    .join(`<span style="color:rgba(255,255,255,0.25);font-size:13px;margin:0 6px">›</span>`);
+}
+
+function musicProgressHtml() {
+  const p = state.musicProgress;
+  if (p) return `${esc(p.verb)}… ${Math.min(p.done + 1, p.total)} of ${p.total}${p.name ? ` — ${esc(p.name)}` : ""}`;
+  return state.musicBusy ? esc(state.musicBusy) : "";
+}
+
+function renderMusicView() {
+  const notConnected = state.device.status !== "connected";
+  const entries = state.music.entries;
+  const selected = musicSelectedNames();
+  const busy = !!(state.musicProgress || state.musicBusy);
+  const allSelected = entries.length > 0 && selected.length === entries.length;
+
+  let body;
+  if (notConnected) {
+    body = `<div style="font-size:13px;color:#f5a623;padding:8px 24px">Connect your Light Phone 3 to see and manage its music.</div>`;
+  } else if (state.musicError) {
+    body = `<div style="font-size:13px;color:#f5a623;padding:8px 24px;line-height:1.6">${esc(state.musicError)} <span data-action="musicGo" data-path="" style="color:#fff;cursor:pointer;text-decoration:underline">Back to Music</span></div>`;
+  } else if (state.musicLoading && state.music.path !== state.musicPath) {
+    body = `<div style="font-size:13px;color:rgba(255,255,255,0.4);padding:8px 24px">Loading…</div>`;
+  } else {
+    const newFolderRow =
+      state.musicNewFolder != null
+        ? `
+      <div style="display:grid;grid-template-columns:${MUSIC_COLUMNS};align-items:center;gap:10px;padding:7px 14px;margin:0 10px 1px">
+        <div></div>
+        <div style="color:rgba(255,255,255,0.55);display:flex">${folderIcon()}</div>
+        <div style="grid-column:span 5;display:flex;align-items:center;gap:12px">
+          <input data-bind="musicNewFolder" data-music-field="newFolder" data-autofocus value="${esc(state.musicNewFolder)}" placeholder="Folder name" style="flex:1;max-width:320px;background:transparent;border:none;border-bottom:1px solid rgba(255,255,255,0.5);color:#fff;font-size:14px;padding:3px 0;outline:none">
+          <button data-action="musicSubmitNewFolder" style="background:#fff;color:#000;border:none;border-radius:6px;padding:5px 12px;font-size:12px;font-weight:600;cursor:pointer">Create</button>
+          <button data-action="musicCancelEdit" style="background:transparent;border:none;color:rgba(255,255,255,0.5);font-size:12px;font-weight:600;cursor:pointer">Cancel</button>
+        </div>
+      </div>`
+        : "";
+    body =
+      entries.length === 0 && state.musicNewFolder == null
+        ? `<div style="padding:50px 24px;text-align:center;font-size:13px;color:rgba(255,255,255,0.35);line-height:1.7">This folder is empty.<br>Drag music or folders here, or use the upload buttons above.</div>`
+        : newFolderRow + entries.map(renderMusicRow).join("");
+  }
+
+  const header = `
+    <div style="padding:22px 24px 10px;flex-shrink:0">
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">
+        <div style="font-size:32px;font-weight:500;color:#fff;letter-spacing:-0.01em">Music</div>
+        ${state.musicTotal != null ? `<div style="font-size:15px;font-weight:600;color:rgba(255,255,255,0.3);align-self:baseline;margin-top:14px" title="Audio files in the Music folder and its subfolders">${state.musicTotal}</div>` : ""}
+        <div style="flex:1"></div>
+        ${
+          notConnected
+            ? ""
+            : `${iconSlot({ icon: uploadIcon(), title: "Copy music files to this folder", action: "musicUploadFiles", disabled: busy })}
+               ${iconSlot({ icon: folderUploadIcon(), title: "Copy folders (e.g. albums) to this folder", action: "musicUploadFolders", disabled: busy })}
+               ${iconSlot({ icon: folderPlusIcon(), title: "New folder", action: "musicNewFolder", disabled: busy })}
+               ${state.musicLoading ? iconSlot({ spinner: true }) : iconSlot({ icon: refreshIcon(false), title: "Refresh", action: "musicRefresh", disabled: busy })}`
+        }
+      </div>
+      <div style="display:flex;align-items:center;min-height:22px;flex-wrap:wrap;row-gap:4px">${renderMusicBreadcrumbs()}</div>
+      <div data-music-progress style="font-size:12px;color:#fff;font-weight:600;min-height:${busy ? "18px" : "0"};margin-top:${busy ? "6px" : "0"}">${musicProgressHtml()}</div>
+      ${
+        !notConnected && !state.musicError && entries.length > 0
+          ? `
+      <div style="display:grid;grid-template-columns:${MUSIC_COLUMNS};align-items:center;gap:10px;padding:12px 14px 6px;margin:0 10px;border-bottom:1px solid rgba(255,255,255,0.08);min-height:42px">
+        ${checkbox(allSelected, `data-action="musicToggleSelectAll" title="${allSelected ? "Select none" : "Select all"}"`)}
+        ${
+          selected.length > 0
+            ? `<div style="grid-column:span 6;display:flex;align-items:center;gap:16px;font-size:12px;font-weight:600">
+                <span style="color:#fff">${selected.length} selected</span>
+                ${selected.length === 1 ? `<span data-action="musicStartRename" data-name="${esc(selected[0])}" style="color:#fff;cursor:pointer;text-decoration:underline">Rename</span>` : ""}
+                <span ${busy ? "" : `data-action="musicDownloadSelected"`} style="color:${busy ? "rgba(255,255,255,0.3)" : "#fff"};cursor:pointer;text-decoration:underline">Save to computer…</span>
+                <span ${busy ? "" : `data-action="musicDeleteSelected"`} style="color:${busy ? "rgba(255,255,255,0.3)" : "rgba(255,120,110,0.9)"};cursor:pointer;text-decoration:underline">Delete</span>
+                <span data-action="musicClearSelection" style="color:rgba(255,255,255,0.5);cursor:pointer">Clear</span>
+              </div>`
+            : ["", "Title", "Artist", "Album", "Length", "Size"]
+                .map((h, i) => `<div style="font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:rgba(255,255,255,0.3);${i >= 4 ? "text-align:right" : ""}">${h}</div>`)
+                .join("")
+        }
+      </div>`
+          : ""
+      }
+    </div>`;
+
+  return `
+  <div style="flex:1;min-width:0;display:flex;min-height:0">
+    <div data-music-dropzone style="flex:1;min-width:0;display:flex;flex-direction:column;min-height:0;position:relative">
+      ${header}
+      <div data-scroll-key="music-${esc(state.musicPath)}" style="flex:1;min-height:0;overflow-y:auto;padding:4px 0 40px">${body}</div>
+      <div data-music-drop-hint style="display:none;position:absolute;inset:10px;border:2px dashed rgba(255,255,255,0.5);background:rgba(255,255,255,0.04);border-radius:16px;align-items:center;justify-content:center;pointer-events:none;font-size:15px;font-weight:600;color:#fff">Drop to copy to ${esc(state.musicPath ? state.musicPath.split("/").pop() : "Music")}</div>
+    </div>
+    ${renderMusicDetail()}
+  </div>`;
+}
+
+function renderMusicDetail() {
+  const name = state.musicDetail;
+  const e = name && state.music.entries.find((x) => x.name === name && x.type === "file");
+  if (!e) return "";
+  const key = musicKey(state.musicPath, name);
+  const info = state.musicInfo[key] || {};
+  const isCurrent = state.musicPlaying === key;
+  const playing = isCurrent && !musicAudio.paused;
+  const canPlay = e.audio && info.url;
+  const title = info.title || musicDisplayTitle(e) || name;
+  const artist = info.artist || e.artist;
+  const album = info.album || e.album;
+
+  const rows = [
+    ["Album artist", info.albumArtist],
+    ["Genre", info.genre],
+    ["Year", info.year || e.year],
+    ["Track", info.track || e.track],
+    ["Disc", info.disc],
+    ["Composer", info.composer],
+    ["Length", info.durationSec ? formatDuration(info.durationSec) : e.durationMs ? formatDuration(e.durationMs / 1000) : null],
+    ["Format", [info.format && info.format.toUpperCase(), info.codec && info.codec.toUpperCase() !== (info.format || "").toUpperCase() ? info.codec.toUpperCase() : null].filter(Boolean).join(" · ") || null],
+    ["Quality", [info.bitrateKbps && `${info.bitrateKbps} kbps`, info.sampleRate && `${(info.sampleRate / 1000).toFixed(1).replace(/\.0$/, "")} kHz`, info.channels].filter(Boolean).join(" · ") || null],
+    ["Size", formatFileSize(e.size)],
+    ["Modified", e.mtimeMs ? new Date(e.mtimeMs).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : null],
+    ["File", name],
+    ["On phone", ["Music", ...(state.musicPath ? state.musicPath.split("/") : [])].join(" / ")],
+  ].filter(([, v]) => v != null && v !== "");
+
+  const cover = info.coverUrl
+    ? `<img src="${esc(info.coverUrl)}" draggable="false" style="width:100%;aspect-ratio:1;object-fit:cover;border-radius:12px;display:block;background:#111">`
+    : `<div style="width:100%;aspect-ratio:1;border-radius:12px;border:1px solid rgba(255,255,255,0.12);display:flex;align-items:center;justify-content:center;color:rgba(255,255,255,0.25)">${e.audio ? musicNoteIcon(56) : fileIcon(56)}</div>`;
+
+  return `
+  <div data-scroll-key="music-detail" style="width:340px;flex-shrink:0;overflow-y:auto;border-left:1px solid rgba(255,255,255,0.08);position:relative">
+    <button data-action="musicCloseDetail" title="Close" style="position:absolute;top:14px;right:14px;background:transparent;border:none;color:rgba(255,255,255,0.5);font-size:18px;cursor:pointer;line-height:1;padding:4px">&times;</button>
+    <div style="padding:22px 24px 40px">
+      <div style="width:200px;margin:0 auto 18px">${cover}</div>
+      <div style="font-size:20px;font-weight:600;color:#fff;line-height:1.3;word-break:break-word">${esc(title)}</div>
+      ${artist ? `<div style="font-size:14px;color:rgba(255,255,255,0.7);margin-top:4px">${esc(artist)}</div>` : ""}
+      ${album ? `<div style="font-size:13px;color:rgba(255,255,255,0.45);margin-top:2px">${esc(album)}</div>` : ""}
+      ${
+        e.audio
+          ? `
+      <div style="display:flex;align-items:center;gap:10px;margin-top:18px">
+        <button ${canPlay ? `data-action="musicTogglePlay"` : "disabled"} title="${playing ? "Pause" : "Play"}" style="width:36px;height:36px;border-radius:50%;border:none;background:${canPlay ? "#fff" : "rgba(255,255,255,0.15)"};color:#000;display:flex;align-items:center;justify-content:center;cursor:${canPlay ? "pointer" : "default"};flex-shrink:0">${
+              info.loading ? `<div style="width:14px;height:14px;border-radius:50%;border:2px solid rgba(0,0,0,0.2);border-top-color:#000;animation:lp-spin 0.8s linear infinite"></div>` : playing ? pauseIcon() : playIcon()
+            }</button>
+        <input type="range" data-music-seek min="0" max="1000" value="${isCurrent && musicAudio.duration ? Math.round((musicAudio.currentTime / musicAudio.duration) * 1000) : 0}" ${isCurrent ? "" : "disabled"} style="flex:1;accent-color:#fff">
+        <div data-music-time style="font-size:11px;color:rgba(255,255,255,0.5);font-variant-numeric:tabular-nums;white-space:nowrap">${musicTimeText(isCurrent)}</div>
+      </div>`
+          : ""
+      }
+      ${info.loading ? `<div style="font-size:12px;color:rgba(255,255,255,0.4);margin-top:12px">Reading the file from your phone…</div>` : ""}
+      ${info.error ? `<div style="font-size:12px;color:#f5a623;margin-top:12px;line-height:1.5">${esc(info.error)}</div>` : ""}
+      <div style="margin-top:22px;display:grid;grid-template-columns:92px 1fr;gap:8px 12px">
+        ${rows
+          .map(
+            ([k, v]) => `<div style="font-size:11px;font-weight:600;letter-spacing:0.04em;color:rgba(255,255,255,0.35);text-transform:uppercase;padding-top:2px">${esc(k)}</div><div style="font-size:13px;color:rgba(255,255,255,0.85);word-break:break-word">${esc(v)}</div>`
+          )
+          .join("")}
+      </div>
+      ${info.comment ? `<div style="font-size:12px;color:rgba(255,255,255,0.5);margin-top:16px;line-height:1.5;white-space:pre-wrap;word-break:break-word">${esc(info.comment)}</div>` : ""}
+      <div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:24px">
+        <button data-action="musicDownloadOne" data-name="${esc(name)}" style="background:transparent;border:1px solid rgba(255,255,255,0.25);color:#fff;font-size:12px;font-weight:600;padding:7px 14px;border-radius:6px;cursor:pointer">Save to computer…</button>
+        <button data-action="musicStartRename" data-name="${esc(name)}" style="background:transparent;border:1px solid rgba(255,255,255,0.25);color:#fff;font-size:12px;font-weight:600;padding:7px 14px;border-radius:6px;cursor:pointer">Rename</button>
+      </div>
+      <div data-action="musicDeleteOne" data-name="${esc(name)}" style="font-size:11px;font-weight:700;letter-spacing:0.05em;color:rgba(255,120,110,0.85);cursor:pointer;display:inline-block;margin-top:20px">DELETE FROM PHONE</div>
+    </div>
+  </div>`;
+}
+
+function musicTimeText(isCurrent) {
+  if (!isCurrent || !isFinite(musicAudio.duration)) return "0:00";
+  return `${formatDuration(musicAudio.currentTime)} / ${formatDuration(musicAudio.duration)}`;
+}
+
+function patchMusicTime() {
+  const key = state.musicDetail && musicKey(state.musicPath, state.musicDetail);
+  const isCurrent = key && state.musicPlaying === key;
+  const t = document.querySelector("[data-music-time]");
+  if (t) t.textContent = musicTimeText(isCurrent);
+  const r = document.querySelector("[data-music-seek]");
+  if (r && isCurrent && musicAudio.duration) r.value = Math.round((musicAudio.currentTime / musicAudio.duration) * 1000);
+}
+
+function stopMusic() {
+  musicAudio.pause();
+  musicAudio.removeAttribute("src");
+  musicAudio.load();
+  state.musicPlaying = null;
+}
+
+// Drag files or folders from the computer onto the Music list to copy them
+// into the folder being shown. Wired after each render, like the Install
+// screen's drop zone (see wireInstallDropZone for why the hover style is set
+// directly rather than through setState).
+function wireMusicDropZone() {
+  const zone = document.querySelector("[data-music-dropzone]");
+  if (!zone || state.device.status !== "connected") return;
+  const hint = zone.querySelector("[data-music-drop-hint]");
+  const hasFiles = (e) => Array.from(e.dataTransfer.types || []).includes("Files");
+  zone.addEventListener("dragover", (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    hint.style.display = "flex";
+  });
+  zone.addEventListener("dragleave", (e) => {
+    if (!zone.contains(e.relatedTarget)) hint.style.display = "none";
+  });
+  zone.addEventListener("drop", (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    hint.style.display = "none";
+    const paths = Array.from(e.dataTransfer.files)
+      .map((f) => window.api.getPathForFile(f))
+      .filter(Boolean);
+    if (paths.length) musicUploadPaths(paths);
+  });
+}
+
+async function refreshMusic(rel = state.musicPath) {
+  if (state.device.status !== "connected") return;
+  setState({ musicLoading: true, musicError: null });
+  try {
+    const result = await window.api.musicList(rel);
+    if (rel !== state.musicPath) return; // navigated elsewhere meanwhile
+    // Forget selection/detail for names that are gone.
+    const names = new Set(result.entries.map((e) => e.name));
+    const musicSelected = {};
+    for (const n of musicSelectedNames()) if (names.has(n)) musicSelected[n] = true;
+    setState({
+      music: result,
+      musicTotal: result.totalAudio,
+      musicLoading: false,
+      musicSelected,
+      ...(state.musicDetail && !names.has(state.musicDetail) ? { musicDetail: null } : {}),
+    });
+  } catch (err) {
+    if (rel !== state.musicPath) return;
+    setState({ musicLoading: false, musicError: cleanIpcError(err) });
+  }
+}
+
+function cleanIpcError(err) {
+  return String((err && err.message) || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, "");
+}
+
+function loadMusicInfo(name) {
+  const rel = state.musicPath;
+  const key = musicKey(rel, name);
+  const existing = state.musicInfo[key];
+  if (existing && !existing.error) return;
+  setState({ musicInfo: { ...state.musicInfo, [key]: { loading: true } } });
+  window.api
+    .musicInfo(rel, name)
+    .then((info) => setState({ musicInfo: { ...state.musicInfo, [key]: info } }))
+    .catch((err) => setState({ musicInfo: { ...state.musicInfo, [key]: { error: `Couldn't read this file: ${cleanIpcError(err)}` } } }));
+}
+
+async function musicUploadPaths(paths) {
+  const rel = state.musicPath;
+  const existing = new Set(state.music.entries.map((e) => e.name));
+  const clashes = paths.map((p) => p.split(/[\\/]/).pop()).filter((n) => existing.has(n));
+  const run = async () => {
+    try {
+      const { copied, failed } = await window.api.musicUpload(rel, paths);
+      setState({ musicInfo: {} });
+      showToast(failed.length ? `Copied ${copied}; couldn't copy ${failed.join(", ")}` : `Copied ${copied} item${copied === 1 ? "" : "s"} to your phone`);
+    } catch (err) {
+      showToast(cleanIpcError(err));
+    }
+    refreshMusic();
+  };
+  if (clashes.length) {
+    openConfirm({
+      message: clashes.length === 1 ? `"${clashes[0]}" is already in this folder. Replace it?` : `${clashes.length} of these are already in this folder (${clashes.slice(0, 3).join(", ")}${clashes.length > 3 ? ", …" : ""}). Replace them?`,
+      confirmLabel: "Replace",
+      run,
+    });
+  } else run();
+}
+
+function musicDelete(names) {
+  if (!names.length) return;
+  const entries = state.music.entries.filter((e) => names.includes(e.name));
+  const hasFolder = entries.some((e) => e.type === "dir");
+  const what = names.length === 1 ? `"${names[0]}"` : `${names.length} items`;
+  openConfirm({
+    message: `Delete ${what} from your Light Phone${hasFolder ? ", including everything inside" : ""}? This can't be undone.`,
+    confirmLabel: "Delete",
+    danger: true,
+    run: async () => {
+      const rel = state.musicPath;
+      if (state.musicPlaying && names.some((n) => state.musicPlaying === musicKey(rel, n) || state.musicPlaying.startsWith(musicKey(rel, n) + "/"))) stopMusic();
+      setState({ musicBusy: "Deleting…" });
+      try {
+        await window.api.musicDelete(rel, names);
+        showToast(`Deleted ${what}`);
+      } catch (err) {
+        showToast(cleanIpcError(err));
+      }
+      setState({ musicBusy: null, musicSelected: {}, musicInfo: {} });
+      refreshMusic();
+    },
+  });
+}
+
+async function musicDownload(names) {
+  if (!names.length) return;
+  try {
+    const result = await window.api.musicDownload(state.musicPath, names);
+    if (!result) return;
+    showToast(result.failed.length ? `Saved ${result.copied}; couldn't save ${result.failed.join(", ")}` : `Saved ${result.copied} item${result.copied === 1 ? "" : "s"} to ${result.dest}`);
+  } catch (err) {
+    showToast(cleanIpcError(err));
+  }
+}
+
+const musicActions = {
+  openMusic() {
+    setState({ section: "music", lightbox: null });
+    refreshMusic();
+  },
+  musicGo(ds) {
+    setState({ musicPath: ds.path || "", musicSelected: {}, musicDetail: null, musicNewFolder: null, musicRenaming: null, musicError: null });
+    refreshMusic(ds.path || "");
+  },
+  musicRefresh() {
+    refreshMusic();
+  },
+  musicOpen(ds) {
+    const e = state.music.entries.find((x) => x.name === ds.name);
+    if (!e) return;
+    if (e.type === "dir") return musicActions.musicGo({ path: musicKey(state.musicPath, e.name) });
+    setState({ musicDetail: e.name });
+    loadMusicInfo(e.name);
+  },
+  musicCloseDetail() {
+    setState({ musicDetail: null });
+  },
+  musicToggleSelect(ds, e) {
+    if (e) e.stopPropagation();
+    setState({ musicSelected: { ...state.musicSelected, [ds.name]: !state.musicSelected[ds.name] } });
+  },
+  musicToggleSelectAll() {
+    const all = state.music.entries.length > 0 && musicSelectedNames().length === state.music.entries.length;
+    const musicSelected = {};
+    if (!all) for (const e of state.music.entries) musicSelected[e.name] = true;
+    setState({ musicSelected });
+  },
+  musicClearSelection() {
+    setState({ musicSelected: {} });
+  },
+  async musicUploadFiles() {
+    const paths = await window.api.musicPickFiles(false);
+    if (paths.length) musicUploadPaths(paths);
+  },
+  async musicUploadFolders() {
+    const paths = await window.api.musicPickFiles(true);
+    if (paths.length) musicUploadPaths(paths);
+  },
+  musicNewFolder() {
+    setState({ musicNewFolder: "", musicRenaming: null });
+  },
+  async musicSubmitNewFolder() {
+    const name = (state.musicNewFolder || "").trim();
+    if (!name) return;
+    try {
+      await window.api.musicCreateFolder(state.musicPath, name);
+      setState({ musicNewFolder: null });
+      refreshMusic();
+    } catch (err) {
+      showToast(cleanIpcError(err));
+    }
+  },
+  musicStartRename(ds) {
+    setState({ musicRenaming: ds.name, musicRenameValue: ds.name, musicNewFolder: null });
+    const input = document.querySelector('[data-music-field="rename"]');
+    if (input) {
+      // Select the name without its extension, like a file manager.
+      const dot = ds.name.lastIndexOf(".");
+      input.setSelectionRange(0, dot > 0 && state.music.entries.find((x) => x.name === ds.name)?.type === "file" ? dot : ds.name.length);
+    }
+  },
+  async musicSubmitRename() {
+    const from = state.musicRenaming;
+    const to = (state.musicRenameValue || "").trim();
+    if (!from) return;
+    if (!to || to === from) return setState({ musicRenaming: null });
+    const key = musicKey(state.musicPath, from);
+    if (state.musicPlaying === key || (state.musicPlaying || "").startsWith(key + "/")) stopMusic();
+    try {
+      await window.api.musicRename(state.musicPath, from, to);
+      const sel = { ...state.musicSelected };
+      if (sel[from]) {
+        delete sel[from];
+        sel[to] = true;
+      }
+      setState({ musicRenaming: null, musicSelected: sel, musicInfo: {}, ...(state.musicDetail === from ? { musicDetail: to } : {}) });
+      if (state.musicDetail === to) loadMusicInfo(to);
+      refreshMusic();
+    } catch (err) {
+      showToast(cleanIpcError(err));
+    }
+  },
+  musicCancelEdit() {
+    setState({ musicNewFolder: null, musicRenaming: null });
+  },
+  musicDeleteSelected() {
+    musicDelete(musicSelectedNames());
+  },
+  musicDeleteOne(ds) {
+    musicDelete([ds.name]);
+  },
+  musicDownloadSelected() {
+    musicDownload(musicSelectedNames());
+  },
+  musicDownloadOne(ds) {
+    musicDownload([ds.name]);
+  },
+  musicTogglePlay() {
+    const name = state.musicDetail;
+    if (!name) return;
+    const key = musicKey(state.musicPath, name);
+    const info = state.musicInfo[key];
+    if (!info || !info.url) return;
+    if (state.musicPlaying === key) {
+      if (musicAudio.paused) musicAudio.play();
+      else musicAudio.pause();
+      return;
+    }
+    ringtoneAudio.pause();
+    musicAudio.src = info.url;
+    state.musicPlaying = key;
+    musicAudio.play().catch((err) => {
+      setState({ musicPlaying: null });
+      showToast(`Can't play this file here: ${err.message}`);
+    });
+  },
+};
 
 function renderLightOsRow(t) {
   const dotColor = t.installed ? "#34c759" : "rgba(255,255,255,0.25)";
@@ -1987,12 +2783,12 @@ function renderLightOsList() {
   const showCount = canManage && !state.lightOsLoading && list.length > 0;
 
   return `
-  <div data-scroll-key="lightos-list" style="width:350px;flex-shrink:0;display:flex;flex-direction:column;overflow-y:auto">
+  <div style="width:350px;flex-shrink:0;display:flex;flex-direction:column;min-height:0">
     <div style="padding:22px 24px 14px;display:flex;align-items:baseline;gap:8px;flex-shrink:0">
       <div style="font-size:32px;font-weight:500;color:#fff;letter-spacing:-0.01em">Light OS</div>
       ${showCount ? `<div style="font-size:15px;font-weight:600;color:rgba(255,255,255,0.3)">${list.length}</div>` : ""}
     </div>
-    ${body}
+    <div data-scroll-key="lightos-list" style="flex:1;min-height:0;overflow-y:auto">${body}</div>
   </div>`;
 }
 
@@ -2173,24 +2969,24 @@ function patchMarketplaceResults() {
 function renderMarketplaceGridPane() {
   const list = filteredMarketplaceApps();
   return `
-  <div style="flex:1;overflow-y:auto">
-    <div style="padding:22px 24px 8px">
+  <div style="flex:1;min-width:0;display:flex;flex-direction:column;min-height:0">
+    <div style="padding:22px 24px 8px;flex-shrink:0">
       <div style="font-size:32px;font-weight:500;color:#fff;letter-spacing:-0.01em;margin-bottom:14px">Marketplace</div>
       ${renderMarketplaceControls()}
     </div>
-    <div data-role="marketplaceResults" style="padding:0 24px 60px">${renderMarketplaceResultsBody(list)}</div>
+    <div data-role="marketplaceResults" data-scroll-key="marketplace-grid" style="flex:1;min-height:0;overflow-y:auto;padding:0 24px 60px">${renderMarketplaceResultsBody(list)}</div>
   </div>`;
 }
 
 function renderMarketplaceListPane() {
   const list = filteredMarketplaceApps();
   return `
-  <div data-scroll-key="marketplace-list" style="width:360px;flex-shrink:0;display:flex;flex-direction:column;overflow-y:auto">
+  <div style="width:360px;flex-shrink:0;display:flex;flex-direction:column;min-height:0">
     <div style="padding:22px 24px 8px;flex-shrink:0">
       <div style="font-size:32px;font-weight:500;color:#fff;letter-spacing:-0.01em;margin-bottom:14px">Marketplace</div>
       ${renderMarketplaceControls()}
     </div>
-    <div data-role="marketplaceResults">${renderMarketplaceResultsBody(list)}</div>
+    <div data-role="marketplaceResults" data-scroll-key="marketplace-list" style="flex:1;min-height:0;overflow-y:auto">${renderMarketplaceResultsBody(list)}</div>
   </div>`;
 }
 
@@ -2371,12 +3167,14 @@ function renderPodcastsView() {
   }
 
   return `
-  <div style="flex:1;overflow-y:auto">
-    <div style="padding:22px 24px 8px;display:flex;align-items:center;gap:14px">
+  <div style="flex:1;min-width:0;display:flex;flex-direction:column;min-height:0">
+    <div style="padding:22px 24px 8px;display:flex;align-items:center;gap:14px;flex-shrink:0">
       <div style="font-size:32px;font-weight:500;color:#fff;letter-spacing:-0.01em">Podcasts</div>
       ${light.loggedIn && (light.devices.length <= 1 || light.selectedDeviceId) ? addBtn : ""}
     </div>
-    <div style="padding:8px 24px 60px;max-width:760px">${body}</div>
+    <div data-scroll-key="podcasts" style="flex:1;min-height:0;overflow-y:auto">
+      <div style="padding:8px 24px 60px;max-width:760px">${body}</div>
+    </div>
   </div>`;
 }
 
@@ -2578,6 +3376,8 @@ const scrollPositions = {};
 
 function render() {
   const app = document.getElementById("app");
+  // Nothing outside the Music screen controls its player, so leaving it stops it.
+  if (state.section !== "music" && state.musicPlaying) stopMusic();
   app.querySelectorAll("[data-scroll-key]").forEach((el) => {
     scrollPositions[el.getAttribute("data-scroll-key")] = el.scrollTop;
   });
@@ -2588,6 +3388,8 @@ function render() {
       ${
         state.section === "media"
           ? renderMediaView()
+          : state.section === "music"
+          ? renderMusicView()
           : state.section === "install"
           ? renderInstallView()
           : state.section === "settings"
@@ -2620,12 +3422,19 @@ function render() {
   `;
   wireVideoDurations();
   wireInstallDropZone();
+  wireMusicDropZone();
+  const autofocus = app.querySelector("[data-autofocus]");
+  if (autofocus) {
+    autofocus.focus();
+    autofocus.setSelectionRange(autofocus.value.length, autofocus.value.length);
+  }
   app.querySelectorAll("[data-scroll-key]").forEach((el) => {
     const key = el.getAttribute("data-scroll-key");
     if (key in scrollPositions) el.scrollTop = scrollPositions[key];
   });
   const logsBox = app.querySelector('[data-role="appLogsBox"]');
   if (logsBox) logsBox.scrollTop = logsBox.scrollHeight;
+  ensureLightboxMediaInfo();
 }
 
 /* ---------- actions ---------- */
@@ -2848,6 +3657,16 @@ const actions = {
   },
   selectMarketplaceApp(ds) {
     setState({ selectedMarketplaceSlug: ds.slug });
+    const app = state.marketplaceApps.find((a) => a.slug === ds.slug);
+    if (app && app.repo && !app.liveChecked) {
+      app.liveChecked = true;
+      window.api.marketplaceLiveRelease(app.repo).then((live) => {
+        if (!live) return;
+        setState({
+          marketplaceApps: state.marketplaceApps.map((a) => (a.slug === ds.slug ? { ...a, latestRelease: live } : a)),
+        });
+      });
+    }
   },
   backToMarketplaceGrid() {
     setState({ selectedMarketplaceSlug: null });
@@ -3405,6 +4224,22 @@ const actions = {
       run: () => actions.performReboot(),
     });
   },
+  // Opens scrcpy's mirroring window, or closes it if it's already open.
+  async toggleMirror() {
+    if (state.mirrorStarting) return;
+    if (state.mirrorRunning) {
+      window.api.mirrorStop();
+      return;
+    }
+    setState({ mirrorStarting: true });
+    try {
+      await window.api.mirrorStart();
+    } catch (err) {
+      showToast(`Couldn't open the phone screen: ${String(err.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, "")}`);
+    } finally {
+      setState({ mirrorStarting: false });
+    }
+  },
   async performReboot() {
     setState({ deviceRebooting: true });
     try {
@@ -3538,7 +4373,7 @@ const actions = {
   },
   openMediaLightbox(ds) {
     const mediaType = currentMediaType();
-    const items = currentMediaItems().map((p) => ({ url: p.url, name: p.name, kind: mediaType.kind }));
+    const items = currentMediaItems().map((p) => ({ url: p.url, name: p.name, kind: mediaType.kind, mediaKey: mediaType.key }));
     setState({ lightbox: { items, index: Number(ds.index) } });
   },
   openMarketplaceLightbox(ds) {
@@ -3552,6 +4387,20 @@ const actions = {
   },
   closeLightbox() {
     setState({ lightbox: null });
+  },
+  toggleLightboxInfo() {
+    const open = !state.lightboxInfoOpen;
+    localStorage.setItem("lpm.lightboxInfoOpen", open ? "1" : "0");
+    setState({ lightboxInfoOpen: open });
+  },
+  showMediaInFolder(ds) {
+    window.api.mediaShowInFolder(ds.key, ds.name).catch((err) => showToast(err.message || "Couldn't open the folder"));
+  },
+  openMediaLocation(ds) {
+    const lat = Number(ds.lat);
+    const lon = Number(ds.lon);
+    if (!isFinite(lat) || !isFinite(lon)) return;
+    window.api.openExternal(`https://www.openstreetmap.org/?mlat=${lat}&mlon=${lon}#map=16/${lat}/${lon}`);
   },
   lightboxNoop() {},
   lightboxPrev() {
@@ -3780,6 +4629,8 @@ async function inspectAndShowDrop(filePath) {
   }
 }
 
+Object.assign(actions, musicActions);
+
 /* ---------- event wiring ---------- */
 
 document.addEventListener("click", (e) => {
@@ -3810,6 +4661,10 @@ document.addEventListener("contextmenu", (e) => {
 });
 
 document.addEventListener("input", (e) => {
+  if (e.target.dataset && "musicSeek" in e.target.dataset) {
+    if (musicAudio.duration) musicAudio.currentTime = (e.target.value / 1000) * musicAudio.duration;
+    return;
+  }
   const bind = e.target.dataset && e.target.dataset.bind;
   if (bind) {
     state[bind] = e.target.value;
@@ -3841,6 +4696,12 @@ document.addEventListener("change", (e) => {
 });
 
 document.addEventListener("keydown", (e) => {
+  const musicField = e.target.dataset && e.target.dataset.musicField;
+  if (musicField) {
+    if (e.key === "Enter") musicField === "rename" ? actions.musicSubmitRename() : actions.musicSubmitNewFolder();
+    else if (e.key === "Escape") actions.musicCancelEdit();
+    return;
+  }
   if (e.key === "Enter" && e.target.dataset && e.target.dataset.bind) {
     if (e.target.dataset.bind === "addRepoUrl") actions.submitAddRepo();
     else if (e.target.dataset.bind === "addPodcastUrl") actions.submitAddPodcast();
@@ -3859,6 +4720,7 @@ document.addEventListener("keydown", (e) => {
   }
   if (state.lightbox) {
     if (e.key === "Escape") actions.closeLightbox();
+    else if (e.key.toLowerCase() === "i" && !e.ctrlKey && !e.metaKey && !e.altKey && state.lightbox.items[state.lightbox.index]?.mediaKey) actions.toggleLightboxInfo();
     // Left/right are also the native seek shortcuts for a focused <video>'s
     // controls — don't fight them for videos; the on-screen ‹ › buttons
     // still work to move between clips.
@@ -3895,6 +4757,13 @@ window.api.onDeviceUpdate((device) => {
   const justConnected = device.status === "connected" && state.device.status !== "connected";
   setState({ device });
   if (justConnected && state.section === "ringtones") refreshRingtones();
+  if (justConnected && state.section === "music") refreshMusic();
+  else if (justConnected) {
+    window.api
+      .musicList("")
+      .then((r) => setState({ musicTotal: r.totalAudio }))
+      .catch(() => {});
+  }
   if (justConnected && state.section === "settings") refreshLaunchers();
 });
 window.api.onOsSettingsUpdate((osSettings) => applyOsSettings(osSettings));
@@ -3927,7 +4796,44 @@ window.api.onDeepLinkNavigate((nav) => {
   } else setState({ section: nav.section, nav: nav.nav || state.nav, category: "all", selectedId: nav.repoId || state.selectedId });
 });
 window.api.onWindowMaximizedChange((maximized) => setState({ windowMaximized: maximized }));
-window.api.onMediaChanged(({ key, items }) => setState({ media: { ...state.media, [key]: items } }));
+window.api.onMediaChanged(({ key, items }) => {
+  // A re-backup can replace a file under the same name — drop its cached details.
+  for (const k of mediaInfoCache.keys()) if (k.startsWith(`${key}/`)) mediaInfoCache.delete(k);
+  // While the lightbox is open, don't re-render underneath it: a full render
+  // would restart a playing video, and this fires every couple of seconds
+  // during a backup. The lightbox works from its own snapshot of items;
+  // closing it re-renders with the latest list.
+  if (state.lightbox) state.media = { ...state.media, [key]: items };
+  else setState({ media: { ...state.media, [key]: items } });
+});
+
+// Copy progress arrives per file; patch the status line in place.
+window.api.onMusicProgress((progress) => {
+  const startedOrEnded = !state.musicProgress !== !progress;
+  state.musicProgress = progress;
+  if (startedOrEnded) render();
+  else {
+    const el = document.querySelector("[data-music-progress]");
+    if (el) el.innerHTML = musicProgressHtml();
+  }
+});
+
+window.api.onMirrorState(({ running }) => {
+  if (running === state.mirrorRunning) return;
+  // Same reasoning as onMediaChanged: don't re-render under an open lightbox.
+  if (state.lightbox) state.mirrorRunning = running;
+  else setState({ mirrorRunning: running });
+});
+
+// Backup progress arrives several times a second, so it patches the header
+// text in place instead of re-rendering everything. A full render only
+// happens when a backup starts or ends (button state, empty-gallery text).
+window.api.onMediaBackupProgress((progress) => {
+  const startedOrEnded = !state.backupProgress !== !progress;
+  state.backupProgress = progress;
+  if (startedOrEnded && !state.lightbox) render();
+  else patchBackupProgress();
+});
 // Covers both the silent startup check (see updater.js's
 // checkOnStartupIfEnabled) and actions.checkForUpdates' manual one — there's
 // exactly one place updater.js's progress ever lands, regardless of

@@ -105,13 +105,15 @@ async function getDeviceProfile(serial) {
   return { abis, density: m ? parseInt(m[1], 10) : 0 };
 }
 
-async function pullFile(serial, remotePath, localPath) {
-  await run(["-s", serial, "pull", remotePath, localPath], { timeout: 60000 });
+// `preserveTimes` (adb pull -a) keeps the device file's modified time
+// instead of stamping the copy with the time it was pulled.
+async function pullFile(serial, remotePath, localPath, { preserveTimes = false, timeout = 60000 } = {}) {
+  await run(["-s", serial, "pull", ...(preserveTimes ? ["-a"] : []), remotePath, localPath], { timeout });
   return localPath;
 }
 
-async function pushFile(serial, localPath, remotePath) {
-  await run(["-s", serial, "push", localPath, remotePath], { timeout: 60000 });
+async function pushFile(serial, localPath, remotePath, { timeout = 60000 } = {}) {
+  await run(["-s", serial, "push", localPath, remotePath], { timeout });
   return remotePath;
 }
 
@@ -126,10 +128,26 @@ async function deleteFile(serial, remotePath) {
 // Tells Android's media scanner about a file that changed on disk outside
 // of its usual APIs (e.g. adb push) — without this, LightOS keeps using
 // whatever it last indexed for that path instead of the new file.
+//
+// The path is percent-encoded into the file:// URI: adb joins its shell
+// arguments into one command line, so a raw space (common in music file
+// names) would split it, a quote would break the phone's sh, and the scanner wants a proper URI anyway.
 async function rescanMediaFile(serial, canonicalRemotePath) {
-  await run(["-s", serial, "shell", "am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE", "-d", `file://${canonicalRemotePath}`], {
+  const uri = "file://" + canonicalRemotePath
+    .split("/")
+    .map((seg) => encodeURIComponent(seg).replace(/[!'()*]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase()))
+    .join("/");
+  await run(["-s", serial, "shell", "am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE", "-d", uri], {
     allowFailure: true,
   });
+}
+
+// Runs one command line in the device's shell and returns its stdout. The
+// string is parsed by the phone's sh, so quote anything that comes from a
+// file name (see shellQuote in music.js).
+async function shell(serial, command, opts = {}) {
+  const { stdout } = await run(["-s", serial, "shell", command], opts);
+  return stdout;
 }
 
 // Lists filenames in a directory on the device. Returns [] if the path
@@ -248,6 +266,14 @@ function startLogcat(serial, pid, onLine) {
 
 async function reboot(serial) {
   await run(["-s", serial, "reboot"]);
+}
+
+// The screen's size in pixels as { width, height } (the override size if
+// one is set, as that's what's displayed), or null if it can't be read.
+async function getScreenSize(serial) {
+  const { stdout } = await run(["-s", serial, "shell", "wm", "size"]);
+  const m = stdout.match(/Override size:\s*(\d+)x(\d+)/) || stdout.match(/Physical size:\s*(\d+)x(\d+)/);
+  return m ? { width: Number(m[1]), height: Number(m[2]) } : null;
 }
 
 // Reads an `adb shell settings get <namespace> <key>` value, e.g.
@@ -400,6 +426,7 @@ async function setDefaultLauncher(serial, component, savedA11y = {}) {
 }
 
 module.exports = {
+  shell,
   listLaunchers,
   getDefaultLauncher,
   setDefaultLauncher,
@@ -421,6 +448,7 @@ module.exports = {
   getPid,
   startLogcat,
   reboot,
+  getScreenSize,
   getSetting,
   putSetting,
   listAllPackages,

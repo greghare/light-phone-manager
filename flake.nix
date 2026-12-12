@@ -64,7 +64,7 @@
       {
         packages.default = pkgs.buildNpmPackage {
           pname = "light-phone-manager";
-          version = "1.2.0";
+          version = "2.0.0";
           src = ./.;
 
           npmDepsHash = "sha256-gJ1aDrvb4YVIWueM/47EfxyienLFubth0a7YyOAbt80=";
@@ -89,7 +89,7 @@
 
             makeWrapper ${pkgs.electron}/bin/electron $out/bin/light-phone-manager \
               --add-flags "$out/share/light-phone-manager" \
-              --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.android-tools ]}
+              --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.android-tools ]}               --set LTM_SCRCPY_SERVER ${pkgs.scrcpy}/share/scrcpy/scrcpy-server               --set LTM_SCRCPY_SERVER_VERSION ${pkgs.scrcpy.version}
 
             # register the lpm:// deep link handler
             mkdir -p $out/share/applications

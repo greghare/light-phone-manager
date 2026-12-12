@@ -1,7 +1,7 @@
 {
     "name": "light-phone-manager",
     "productName": "Light Phone Manager",
-    "version": "1.1.1",
+    "version": "2.0.0",
     "description": "Manage sideloaded tools on your Light Phone 3 — track GitHub repos, install and update APKs, all with adb bundled in.",
     "main": "src/main/main.js",
     "author": "Light Phone Manager",
@@ -11,11 +11,12 @@
         "start": "electron .",
         "fetch-platform-tools": "node scripts/fetch-platform-tools.js",
         "fetch-light-cli": "node scripts/fetch-light-cli.js",
-        "predist": "node scripts/fetch-platform-tools.js && node scripts/fetch-light-cli.js",
+        "fetch-scrcpy": "node scripts/fetch-scrcpy.js",
+        "predist": "node scripts/fetch-platform-tools.js && node scripts/fetch-light-cli.js && node scripts/fetch-scrcpy.js",
         "dist": "electron-builder",
-        "dist:win": "node scripts/fetch-platform-tools.js && node scripts/fetch-light-cli.js win32 && electron-builder --win",
-        "dist:mac": "node scripts/fetch-platform-tools.js && node scripts/fetch-light-cli.js darwin && electron-builder --mac",
-        "dist:linux": "node scripts/fetch-platform-tools.js && node scripts/fetch-light-cli.js linux && electron-builder --linux"
+        "dist:win": "node scripts/fetch-platform-tools.js && node scripts/fetch-light-cli.js win32 && node scripts/fetch-scrcpy.js && electron-builder --win",
+        "dist:mac": "node scripts/fetch-platform-tools.js && node scripts/fetch-light-cli.js darwin && node scripts/fetch-scrcpy.js && electron-builder --mac",
+        "dist:linux": "node scripts/fetch-platform-tools.js && node scripts/fetch-light-cli.js linux && node scripts/fetch-scrcpy.js && electron-builder --linux"
     },
     "build": {
         "appId": "com.greghare.lightphonemanager",
@@ -55,6 +56,15 @@
             {
                 "from": "resources/light-cli/notes_cli.py",
                 "to": "light-cli/notes_cli.py"
+            },
+            {
+                "from": "resources/README-scrcpy.txt",
+                "to": "scrcpy/README.txt"
+            },
+            {
+                "from": "resources/scrcpy",
+                "to": "scrcpy",
+                "filter": ["scrcpy-server", "LICENSE.txt"]
             }
         ],
         "mac": {
