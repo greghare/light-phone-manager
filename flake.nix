@@ -20,17 +20,19 @@
         # the api/cli flakes are broken at v0.3.0 (whoops), so fetch them from PyPI
         lightPhoneApi = pkgs.python3Packages.buildPythonPackage rec {
           pname = "light-phone-api";
-          version = "0.3.3";
+          version = "0.6.0";
           format = "wheel";
           src = pkgs.fetchurl {
-            url = "https://files.pythonhosted.org/packages/61/fa/31e1613f14266aeeae80b012f1620af36666025abe8e526e1c447e3dc24a/light_phone_api-0.3.3-py3-none-any.whl";
-            hash = "sha256-+DDPWM3iKSjC3j9wc06a/O819pzIPZ5FekOoL52aulI=";
+            url = "https://files.pythonhosted.org/packages/47/94/9003c82ea30e75b9afd8c7fbf7bb057c194d6d47ea87eae837d092db8959/light_phone_api-0.6.0-py3-none-any.whl";
+            hash = "sha256-nJ4bq2yn01M/whmvQhgUABv4xuYy0Ociu3VQZy/t7vo=";
           };
           propagatedBuildInputs = with pkgs.python3Packages; [
             attrs
+            cryptography
             httpx
             keyring
             mutagen
+            platformdirs
             python-dateutil
           ];
           doCheck = false;
@@ -38,11 +40,11 @@
 
         lightPhoneCliTui = pkgs.python3Packages.buildPythonPackage rec {
           pname = "light-phone-cli-tui";
-          version = "0.3.3";
+          version = "0.6.0";
           format = "wheel";
           src = pkgs.fetchurl {
-            url = "https://files.pythonhosted.org/packages/e2/2c/aa0ed6aa0ad8473a07f91ffb35a4532274a261c5b6878172835a522db60f/light_phone_cli_tui-0.3.3-py3-none-any.whl";
-            hash = "sha256-WEP2MdsDhL/SpOvP1YuLLxqABZkxb99I1AY0ooyGMcI=";
+            url = "https://files.pythonhosted.org/packages/ce/11/26c839883d6509039d2ac924fa2b1bfe9b713695bd0a2a65009d7ae953e7/light_phone_cli_tui-0.6.0-py3-none-any.whl";
+            hash = "sha256-WH0nX0ad2VX61xYWNJL+jLMMOJrE0ubhVmDf2OgOEn4=";
           };
           propagatedBuildInputs = with pkgs.python3Packages; [
             click
@@ -62,7 +64,7 @@
       {
         packages.default = pkgs.buildNpmPackage {
           pname = "light-phone-manager";
-          version = "1.2.0";
+          version = "2.0.0";
           src = ./.;
 
           npmDepsHash = "sha256-gJ1aDrvb4YVIWueM/47EfxyienLFubth0a7YyOAbt80=";
@@ -87,7 +89,7 @@
 
             makeWrapper ${pkgs.electron}/bin/electron $out/bin/light-phone-manager \
               --add-flags "$out/share/light-phone-manager" \
-              --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.android-tools ]}
+              --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.android-tools ]}               --set LTM_SCRCPY_SERVER ${pkgs.scrcpy}/share/scrcpy/scrcpy-server               --set LTM_SCRCPY_SERVER_VERSION ${pkgs.scrcpy.version}
 
             # register the lpm:// deep link handler
             mkdir -p $out/share/applications

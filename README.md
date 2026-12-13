@@ -25,11 +25,19 @@ Track community tool repos on GitHub, install and update them over USB with one 
   the package ID matches, otherwise added as a standalone sideloaded tool.
 - Live device status (connected/unauthorized/model/Android version/free
   storage), polled automatically — no manual "connect" step.
+- **View & control your phone's screen** from your computer with the phone
+  button in the title bar, powered by
+  [scrcpy](https://github.com/Genymobile/scrcpy) by Genymobile (Apache 2.0).
 - Tools already on the phone (sideloaded before you started using this tool)
   are auto-discovered and listed under the "On Device" category.
 - **Media** — Photos, Screenshots, Zero, and Videos galleries, with automatic
   backup to a folder you choose on your PC every time the phone is connected.
   See [Media backup](DEVELOPER.md#media-backup) in the developer README.
+- **Music** — browse the phone's Music folder and its subfolders (including
+  ones apps like Amp keep their music in), see each track's title, artist,
+  album, length, cover art and other details, play it, copy music or whole
+  album folders to the phone (or drag them in), and rename, delete or save
+  files back to your computer.
 - **Notes** — browse, create, edit, and delete notes on your Light Account,
   synced the same way the official Light tools do. Audio notes are listed but
   can't yet be played or edited from here.

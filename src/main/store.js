@@ -9,7 +9,7 @@ let cacheDir = null;
 // settings.light only ever holds the non-secret device selector (which of
 // the account's devices podcast commands should target) — never the email
 // or password. See light.js for why those are never persisted.
-let state = { repos: [], settings: { githubToken: "", photoBackupDir: "", ringtoneOverrides: {}, light: { deviceId: null, phoneNumber: null } } };
+let state = { repos: [], settings: { githubToken: "", photoBackupDir: "", ringtoneOverrides: {}, light: { deviceId: null, phoneNumber: null }, autoUpdateEnabled: true } };
 
 function init() {
   const userData = app.getPath("userData");
@@ -28,6 +28,7 @@ function init() {
           photoBackupDir: "",
           ringtoneOverrides: {},
           light: { deviceId: null, phoneNumber: null },
+          autoUpdateEnabled: true,
           ...(parsed.settings || {}),
         },
       };

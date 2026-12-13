@@ -66,8 +66,10 @@ async function listDeviceMedia(serial, mediaType) {
 
 // Copies any device file for this media type not already present locally
 // (by filename) into its subfolder under backupDir. Returns how many new
-// files were copied.
-async function backupMedia(serial, backupDir, mediaType) {
+// files were copied. `onProgress({ done, total })` is called before the
+// first copy and after each one, so a long first backup (hundreds of
+// photos) can show progress and surface files as they arrive.
+async function backupMedia(serial, backupDir, mediaType, onProgress = () => {}) {
   if (!backupDir) return 0;
   const dir = localDirFor(backupDir, mediaType);
   fs.mkdirSync(dir, { recursive: true });
@@ -82,18 +84,23 @@ async function backupMedia(serial, backupDir, mediaType) {
   const missing = remoteFiles.filter((f) => !existing.has(f));
 
   let copied = 0;
+  let done = 0;
+  if (missing.length > 0) onProgress({ done, total: missing.length });
   for (const name of missing) {
     const remotePath = `${mediaType.devicePath}/${name}`;
     const tmpPath = path.join(dir, `.${name}.part`);
     const finalPath = path.join(dir, name);
     try {
-      await adb.pullFile(serial, remotePath, tmpPath);
+      // Keep the phone's timestamp so the backup (and the gallery's
+      // newest-first order) reflects when it was taken, not backed up.
+      await adb.pullFile(serial, remotePath, tmpPath, { preserveTimes: true });
       fs.renameSync(tmpPath, finalPath);
       copied++;
     } catch (err) {
       fs.rm(tmpPath, { force: true }, () => {});
       console.error(`Failed to back up ${mediaType.label} file ${name}:`, err.message);
     }
+    onProgress({ done: ++done, total: missing.length });
   }
   return copied;
 }
@@ -126,7 +133,7 @@ function listBackedUpMedia(backupDir, mediaType) {
 // doesn't block adb polling / IPC while it works. Videos don't go through
 // here — nativeImage can't decode them, so the renderer reads a frame
 // straight off the backed-up video file instead.
-async function ensureThumbnails(backupDir, mediaType, items) {
+async function ensureThumbnails(backupDir, mediaType, items, onBuilt = () => {}) {
   if (mediaType.kind !== "image") return 0;
   const thumbDir = path.join(localDirFor(backupDir, mediaType), THUMBS_DIRNAME);
   fs.mkdirSync(thumbDir, { recursive: true });
@@ -150,6 +157,7 @@ async function ensureThumbnails(backupDir, mediaType, items) {
               : img;
           fs.writeFileSync(p.thumbPath, resized.toJPEG(THUMB_JPEG_QUALITY));
           built++;
+          onBuilt();
         }
       }
     } catch (err) {

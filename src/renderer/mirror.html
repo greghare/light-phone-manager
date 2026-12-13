@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; font-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'">
+<title>Light Phone 3</title>
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="mirror.css">
+</head>
+<body>
+<div id="mirror">
+  <div class="titlebar" id="titlebar">
+    <svg class="phone" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2.5"/><rect x="8.5" y="5" width="7" height="11" rx="0.5" fill="currentColor" stroke="none" opacity="0.45"/><line x1="11" y1="19" x2="13" y2="19"/></svg>
+    <div class="title">Light Phone 3</div>
+    <div class="spacer"></div>
+    <div class="winbtns">
+      <button class="winbtn" id="btnMin" title="Minimize">&#8722;</button>
+      <button class="winbtn" id="btnMax" title="Maximize" style="font-size:11px">&#9634;</button>
+      <button class="winbtn close" id="btnClose" title="Close">&#10005;</button>
+    </div>
+  </div>
+
+  <div class="body">
+    <div class="screen" id="screen">
+      <canvas id="video" tabindex="0"></canvas>
+      <span id="status">Connecting to your phone…</span>
+    </div>
+
+    <div class="side">
+      <button data-key="back" data-label="Back" data-shortcut="B">
+        <svg viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"/></svg>
+      </button>
+      <button data-key="home" data-label="Home" data-shortcut="H">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/></svg>
+      </button>
+      <button data-key="recents" data-label="Recent apps" data-shortcut="S">
+        <svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+      </button>
+      <div class="sep"></div>
+      <button data-key="volumeUp" data-label="Volume up" data-shortcut="↑">
+        <svg viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="19" y1="9" x2="19" y2="15"/><line x1="16" y1="12" x2="22" y2="12"/></svg>
+      </button>
+      <button data-key="volumeDown" data-label="Volume down" data-shortcut="↓">
+        <svg viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="16" y1="12" x2="22" y2="12"/></svg>
+      </button>
+      <div class="sep"></div>
+      <button data-key="notifications" data-label="Notifications" data-shortcut="N">
+        <svg viewBox="0 0 24 24"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+      </button>
+      <button data-key="power" data-label="Power (screen on/off)" data-shortcut="P">
+        <svg viewBox="0 0 24 24"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
+      </button>
+    </div>
+  </div>
+</div>
+<script src="mirror.js"></script>
+</body>
+</html>

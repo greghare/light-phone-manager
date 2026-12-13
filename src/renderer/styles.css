@@ -113,3 +113,43 @@ input { font-family: inherit; }
 .resize-tr { top: 0; right: 0; width: 8px; height: 8px; cursor: nesw-resize; }
 .resize-bl { bottom: 0; left: 0; width: 8px; height: 8px; cursor: nesw-resize; }
 .resize-br { bottom: 0; right: 0; width: 8px; height: 8px; cursor: nwse-resize; }
+
+/* Music player scrubber: thin white line, no thumb (Light Phone style). */
+input[type="range"].lp-seek {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 14px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+}
+input[type="range"].lp-seek:disabled { cursor: default; }
+input[type="range"].lp-seek::-webkit-slider-runnable-track {
+  height: 2px;
+  background: linear-gradient(to right, #fff var(--lp-progress, 0%), rgba(255,255,255,0.35) var(--lp-progress, 0%));
+}
+input[type="range"].lp-seek::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 0;
+  height: 0;
+}
+.lp-ctrl {
+  background: transparent;
+  border: none;
+  color: #fff;
+  cursor: pointer;
+  padding: 8px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.lp-ctrl:disabled { color: rgba(255,255,255,0.3); cursor: default; }
+
+/* Animated equalizer glyph for the top-bar "now playing" button. */
+.lp-eq { display: inline-flex; align-items: flex-end; gap: 2px; height: 12px; flex-shrink: 0; }
+.lp-eq i { display: block; width: 3px; height: 100%; background: #fff; border-radius: 1px; transform-origin: bottom; animation: lp-eq 0.9s ease-in-out infinite; }
+.lp-eq i:nth-child(2) { animation-delay: -0.3s; }
+.lp-eq i:nth-child(3) { animation-delay: -0.6s; }
+.lp-eq.paused i { animation-play-state: paused; transform: scaleY(0.35); }
+@keyframes lp-eq { 0%, 100% { transform: scaleY(0.3); } 50% { transform: scaleY(1); } }

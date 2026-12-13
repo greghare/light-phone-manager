@@ -1,6 +1,6 @@
 "use strict";
 
-const { app, BrowserWindow, ipcMain, dialog, shell } = require("electron");
+const { app, BrowserWindow, ipcMain, dialog, shell, screen } = require("electron");
 const path = require("path");
 const fs = require("fs");
 const crypto = require("crypto");
@@ -11,11 +11,16 @@ const github = require("./github");
 const apkLib = require("./apk");
 const store = require("./store");
 const mediaLib = require("./media");
+const mediaInfoLib = require("./mediaInfo");
 const ringtonesLib = require("./ringtones");
+const musicLib = require("./music");
 const ffmpegLib = require("./ffmpeg");
 const lightLib = require("./light");
 const applePodcastsLib = require("./applepodcasts");
 const marketplaceLib = require("./marketplace");
+const updaterLib = require("./updater");
+const adbTerminal = require("./adbTerminal");
+const scrcpyLib = require("./scrcpy");
 
 const DEVICE_POLL_MS = 2500;
 
@@ -196,7 +201,10 @@ function setDeviceState(next) {
   const changed = JSON.stringify(next) !== JSON.stringify(deviceState);
   const justConnected = next.status === "connected" && deviceState.status !== "connected";
   deviceState = next;
-  if (changed) send("device:update", deviceState);
+  if (changed) {
+    send("device:update", deviceState);
+    adbTerminal.notifyDevice(deviceState);
+  }
   if (justConnected && pendingDeepLinkInstall) {
     const { repoId, version, name } = pendingDeepLinkInstall;
     pendingDeepLinkInstall = null;
@@ -312,10 +320,27 @@ async function backupAllMediaNow(serial) {
   try {
     let totalCopied = 0;
     for (const mediaType of Object.values(mediaLib.MEDIA_TYPES)) {
-      const copied = await mediaLib.backupMedia(serial, backupDir, mediaType);
+      // A first backup can be hundreds of files. Show them in the gallery as
+      // they arrive (and start their thumbnails) every couple of seconds,
+      // rather than only once the whole type is done, and report progress.
+      let lastGalleryPush = Date.now();
+      let lastProgressPush = 0;
+      const copied = await mediaLib.backupMedia(serial, backupDir, mediaType, ({ done, total }) => {
+        const now = Date.now();
+        if (done === 0 || done === total || now - lastProgressPush > 400) {
+          lastProgressPush = now;
+          send("media:backupProgress", { key: mediaType.key, label: mediaType.label, done, total });
+        }
+        if (done > 0 && now - lastGalleryPush > 2000) {
+          lastGalleryPush = now;
+          sendMediaChanged(backupDir, mediaType);
+          refreshThumbnails(backupDir).catch((err) => console.error("refreshThumbnails failed:", err));
+        }
+      });
       if (copied > 0) {
         totalCopied += copied;
         sendMediaChanged(backupDir, mediaType);
+        refreshThumbnails(backupDir).catch((err) => console.error("refreshThumbnails failed:", err));
       }
     }
     if (totalCopied > 0) {
@@ -323,26 +348,42 @@ async function backupAllMediaNow(serial) {
     }
   } finally {
     backingUpMedia = false;
+    send("media:backupProgress", null);
   }
   refreshThumbnails(backupDir).catch((err) => console.error("refreshThumbnails failed:", err));
 }
 
 let thumbnailingInProgress = false;
+let thumbnailRerun = false;
 
 // Builds any missing/stale image thumbnails, across every media type, in
-// the background and pushes an update per type once done. Not awaited by
-// callers — thumbnail generation can take a while the first time (e.g. an
-// existing folder of 100+ photos) and mustn't block adb polling, IPC, or
-// tool boot while it works.
+// the background, pushing gallery updates every ~1.5s while it works. Not
+// awaited by callers — thumbnail generation can take a while the first time
+// (e.g. hundreds of photos) and mustn't block adb polling, IPC, or tool boot
+// while it works. A call that comes in while a pass is already running (new
+// files arrived mid-backup) queues one more pass instead of being dropped.
 async function refreshThumbnails(backupDir) {
-  if (!backupDir || thumbnailingInProgress) return;
+  if (!backupDir) return;
+  if (thumbnailingInProgress) {
+    thumbnailRerun = true;
+    return;
+  }
   thumbnailingInProgress = true;
   try {
-    for (const mediaType of Object.values(mediaLib.MEDIA_TYPES)) {
-      if (mediaType.kind !== "image") continue;
-      const built = await mediaLib.ensureThumbnails(backupDir, mediaType, mediaLib.listBackedUpMedia(backupDir, mediaType));
-      if (built > 0) sendMediaChanged(backupDir, mediaType);
-    }
+    do {
+      thumbnailRerun = false;
+      for (const mediaType of Object.values(mediaLib.MEDIA_TYPES)) {
+        if (mediaType.kind !== "image") continue;
+        let lastPush = Date.now();
+        const built = await mediaLib.ensureThumbnails(backupDir, mediaType, mediaLib.listBackedUpMedia(backupDir, mediaType), () => {
+          if (Date.now() - lastPush > 1500) {
+            lastPush = Date.now();
+            sendMediaChanged(backupDir, mediaType);
+          }
+        });
+        if (built > 0) sendMediaChanged(backupDir, mediaType);
+      }
+    } while (thumbnailRerun);
   } finally {
     thumbnailingInProgress = false;
   }
@@ -451,7 +492,7 @@ function requireConnectedDevice() {
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1440,
-    height: 900,
+    height: 1000,
     // Below this, the detail panel's fixed-width sidebar + list columns
     // leave too little room for its title row (icon, name, author/repo
     // link, and the uninstall/stop-tracking actions) to lay out without
@@ -482,6 +523,11 @@ function createWindow() {
       sandbox: false,
     },
   });
+  // On macOS titleBarStyle:"hidden" still draws the native traffic-light
+  // buttons over the top-left of our own titlebar. Hide them so the custom
+  // minimize/maximize/close buttons are the only ones, same as Windows/Linux
+  // (⌘W / ⌘M / ⌘Q still work via the default app menu).
+  if (process.platform === "darwin") mainWindow.setWindowButtonVisibility(false);
   mainWindow.loadFile(path.join(__dirname, "..", "renderer", "index.html"));
   mainWindow.webContents.on("did-finish-load", () => {
     send("device:update", deviceState);
@@ -491,9 +537,28 @@ function createWindow() {
       pendingDeepLinkUrl = null;
       processDeepLink(url);
     }
+    updaterLib.init(send, () => store.getSettings().skippedUpdateVersion || null);
+    updaterLib.checkOnStartupIfEnabled(store.getSettings().autoUpdateEnabled !== false);
   });
   mainWindow.on("maximize", () => send("window:maximized", true));
   mainWindow.on("unmaximize", () => send("window:maximized", false));
+  // The ADB terminal is a separate window; it shouldn't outlive the app's
+  // main window (on Windows/Linux it would otherwise keep the app running).
+  mainWindow.on("closed", () => adbTerminal.close());
+  // Hidden shortcut for the advanced ADB terminal: Ctrl+Shift+A, or
+  // Cmd+Shift+A on macOS. Caught here rather than in the renderer so it
+  // works wherever focus is in the main window.
+  mainWindow.webContents.on("before-input-event", (event, input) => {
+    if (input.type !== "keyDown" || input.alt) return;
+    const mod = process.platform === "darwin" ? input.meta && !input.control : input.control && !input.meta;
+    if (!mod) return;
+    // Ctrl/Cmd+Shift+A, or Ctrl/Cmd+Backquote as a fallback for systems where
+    // another app has grabbed Ctrl+Shift+A globally.
+    if ((input.shift && input.code === "KeyA") || (!input.shift && input.code === "Backquote")) {
+      event.preventDefault();
+      adbTerminal.open();
+    }
+  });
 }
 
 // ---------- install / uninstall orchestration ----------
@@ -894,6 +959,8 @@ async function processDeepLink(rawUrl) {
 // ---------- IPC ----------
 
 function registerIpc() {
+  adbTerminal.init({ getDevice: () => deviceState, requireDevice: requireConnectedDevice });
+
   ipcMain.handle("repos:list", () => store.getRepos());
 
   ipcMain.handle("device:get", () => deviceState);
@@ -910,6 +977,17 @@ function registerIpc() {
     // away instead of waiting for the next poll tick to notice it's gone.
     setDeviceState({ status: "none", serial: null, model: null, androidVersion: null, freeBytes: null, totalBytes: null });
   });
+
+  // "View & control phone" — the phone's screen in its own window (see scrcpy.js).
+  scrcpyLib.init((running) => send("mirror:state", { running }));
+  ipcMain.handle("mirror:getState", () => ({ running: scrcpyLib.isRunning() }));
+  ipcMain.handle("mirror:start", () => {
+    const serial = requireConnectedDevice();
+    // Open on whichever display the app's window is on.
+    const area = mainWindow && !mainWindow.isDestroyed() ? screen.getDisplayMatching(mainWindow.getBounds()).workArea : screen.getPrimaryDisplay().workArea;
+    return scrcpyLib.start(serial, area);
+  });
+  ipcMain.handle("mirror:stop", () => scrcpyLib.stop());
 
   ipcMain.handle("os-settings:get", () => osSettings);
 
@@ -956,6 +1034,42 @@ function registerIpc() {
     send("os-settings:update", osSettings);
     send("toast", { message: `Chromium browser ${hidden ? "hidden" : "restored"}` });
     return osSettings;
+  });
+
+  // Launchers: every installed home-screen app plus which one is the current
+  // default. Labels come from a tracked repo for that package when there is
+  // one, else a tidied-up package name (adb can't cheaply read app labels).
+  async function readLaunchers(serial) {
+    const [list, current] = await Promise.all([adb.listLaunchers(serial), adb.getDefaultLauncher(serial)]);
+    const repos = store.getRepos();
+    const KNOWN = { "com.lightos": "LightOS", "com.android.launcher3": "Android Launcher (Launcher3)", "com.vandam.luma": "Luma" };
+    const labelFor = (packageId) => {
+      if (KNOWN[packageId]) return KNOWN[packageId];
+      const repo = repos.find((r) => r.packageId === packageId);
+      if (repo && (repo.appName || repo.name)) return repo.appName || repo.name;
+      const generic = new Set(["com", "org", "net", "io", "app", "android", "launcher", "launcher3", "apps", "ui", "home"]);
+      const parts = packageId.split(".");
+      const word = [...parts].reverse().find((p) => !generic.has(p.toLowerCase())) || parts[parts.length - 1];
+      return word.charAt(0).toUpperCase() + word.slice(1);
+    };
+    return {
+      launchers: list.map((l) => ({ component: l.component, packageId: l.packageId, label: labelFor(l.packageId) })),
+      current: current ? current.component : null,
+    };
+  }
+
+  ipcMain.handle("launchers:list", async () => readLaunchers(requireConnectedDevice()));
+
+  ipcMain.handle("launchers:set", async (_evt, component) => {
+    const serial = requireConnectedDevice();
+    const known = await adb.listLaunchers(serial);
+    if (!known.some((l) => l.component === component)) throw new Error("That launcher isn't installed on the device.");
+    const savedA11y = await adb.setDefaultLauncher(serial, component, store.getSettings().launcherA11y || {});
+    store.setSettings({ launcherA11y: savedA11y });
+    const result = await readLaunchers(serial);
+    const chosen = result.launchers.find((l) => l.component === component);
+    send("toast", { message: `Switched to ${chosen ? chosen.label : "launcher"}` });
+    return result;
   });
 
   ipcMain.handle("repos:add", (_evt, rawUrl) => addRepo(rawUrl));
@@ -1050,7 +1164,10 @@ function registerIpc() {
   ipcMain.handle("apk:pickFile", async () => {
     const result = await dialog.showOpenDialog(mainWindow, {
       title: "Select an APK to install",
-      filters: [{ name: "Android tool", extensions: ["apk"] }],
+      filters: [
+        { name: "Android app (APK or bundle)", extensions: ["apk", "apkm", "xapk", "apks"] },
+        { name: "All files", extensions: ["*"] },
+      ],
       properties: ["openFile"],
     });
     if (result.canceled || !result.filePaths[0]) return null;
@@ -1058,7 +1175,7 @@ function registerIpc() {
   });
 
   ipcMain.handle("apk:inspect", async (_evt, filePath) => {
-    const parsed = await apkLib.parseApk(filePath);
+    const parsed = await apkLib.parseApkOrBundle(filePath, store.getCacheDir());
     const repos = store.getRepos();
     const match = parsed.packageId ? repos.find((r) => r.packageId === parsed.packageId) : null;
     return { ...parsed, filePath, matchId: match ? match.id : null, matchName: match ? match.name : null };
@@ -1066,6 +1183,26 @@ function registerIpc() {
 
   ipcMain.handle("apk:installDropped", async (_evt, { filePath, parsed, matchId, newId: clientId }) => {
     const serial = requireConnectedDevice();
+
+    // A split-APK bundle (.apkm/.xapk/.apks) is unpacked and installed as
+    // base + device-appropriate splits; a plain .apk is installed as-is.
+    // Either way the temp extraction is removed afterwards.
+    let extractedDir = null;
+    let installTarget = filePath;
+    if (apkLib.isBundle(filePath)) {
+      const bundle = await apkLib.extractBundle(filePath, store.getCacheDir());
+      extractedDir = bundle.dir;
+      const profile = await adb.getDeviceProfile(serial);
+      installTarget = [bundle.base, ...apkLib.selectSplits(bundle.splits, profile)];
+    }
+    try {
+      return await installDroppedTarget(serial, installTarget, { parsed, matchId, clientId });
+    } finally {
+      if (extractedDir) apkLib.removeDir(extractedDir);
+    }
+  });
+
+  async function installDroppedTarget(serial, filePath, { parsed, matchId, clientId }) {
 
     if (matchId) {
       const repo = store.getRepos().find((r) => r.id === matchId);
@@ -1106,7 +1243,7 @@ function registerIpc() {
     broadcastRepos();
     send("toast", { message: `${name} installed` });
     return { repoId: id };
-  });
+  }
 
   ipcMain.handle("shell:openExternal", (_evt, url) => {
     const full = /^https?:\/\//.test(url) ? url : `https://${url}`;
@@ -1141,6 +1278,24 @@ function registerIpc() {
     return dir;
   });
 
+  // Resolves a gallery item to its file in the backup folder. Takes the media
+  // type + file name (not a path from the renderer) so only files inside the
+  // backup folder can ever be read or revealed.
+  function backedUpMediaPath(key, name) {
+    const mediaType = mediaLib.MEDIA_TYPES[key];
+    const backupDir = store.getSettings().photoBackupDir;
+    if (!mediaType || !backupDir || typeof name !== "string" || name !== path.basename(name) || name.startsWith(".")) {
+      throw new Error("File not found.");
+    }
+    return path.join(mediaLib.localDirFor(backupDir, mediaType), name);
+  }
+
+  ipcMain.handle("media:info", (_evt, key, name) => mediaInfoLib.getMediaInfo(backedUpMediaPath(key, name)));
+
+  ipcMain.handle("media:showInFolder", (_evt, key, name) => {
+    shell.showItemInFolder(backedUpMediaPath(key, name));
+  });
+
   ipcMain.handle("media:list", (_evt, key) => {
     const mediaType = mediaLib.MEDIA_TYPES[key];
     if (!mediaType) throw new Error(`Unknown media type "${key}".`);
@@ -1153,6 +1308,98 @@ function registerIpc() {
     const serial = requireConnectedDevice();
     if (!store.getSettings().photoBackupDir) throw new Error("Choose a backup folder first.");
     await backupAllMediaNow(serial);
+  });
+
+  // ---------- music (the phone's Music folder, see music.js) ----------
+  // Folder paths from the renderer are relative to the Music folder and are
+  // checked there (music.js's checkRel), so nothing outside it is touched.
+
+  ipcMain.handle("music:list", async (_evt, rel) => {
+    const serial = requireConnectedDevice();
+    return musicLib.listFolder(serial, rel || "");
+  });
+
+  // ---- music in the Light Account (via the Light CLI) ----
+  // First-run onboarding: every user has to see and accept it once.
+  ipcMain.handle("onboarding:get", () => !!store.getSettings().onboardingDone);
+  ipcMain.handle("onboarding:complete", () => {
+    store.setSettings({ onboardingDone: true });
+    return true;
+  });
+
+  ipcMain.handle("music:getDefault", () => store.getSettings().musicDefault || null);
+
+  ipcMain.handle("music:setDefault", (_evt, value) => {
+    const musicDefault = value === "cloud" || value === "local" ? value : null;
+    store.setSettings({ musicDefault });
+    return musicDefault;
+  });
+
+  ipcMain.handle("musicCloud:list", async () => {
+    const selector = lightDeviceSelector();
+    const [tracks, capacity] = await Promise.all([lightLib.musicList(selector), lightLib.musicCapacity(selector).catch(() => null)]);
+    return { tracks, capacity };
+  });
+
+  ipcMain.handle("musicCloud:upload", async (_evt, paths) => {
+    const selector = lightDeviceSelector();
+    return lightLib.musicUpload(paths, selector, (ev) => send("music:cloudProgress", ev));
+  });
+
+  ipcMain.handle("musicCloud:status", async () => lightLib.musicStatus(lightDeviceSelector()).catch(() => null));
+
+  ipcMain.handle("musicCloud:delete", async (_evt, ids) => {
+    const selector = lightDeviceSelector();
+    await lightLib.musicDelete(ids, selector);
+  });
+
+  ipcMain.handle("music:pickFiles", async (_evt, { folders } = {}) => {
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: folders ? "Choose folders to copy to your Light Phone" : "Choose music to copy to your Light Phone",
+      properties: folders ? ["openDirectory", "multiSelections"] : ["openFile", "multiSelections"],
+      ...(folders ? {} : { filters: [{ name: "Audio", extensions: musicLib.AUDIO_EXTENSIONS }, { name: "All files", extensions: ["*"] }] }),
+    });
+    return result.canceled ? [] : result.filePaths;
+  });
+
+  ipcMain.handle("music:upload", async (_evt, { rel, paths }) => {
+    const serial = requireConnectedDevice();
+    const result = await musicLib.upload(serial, rel, paths, (p) => send("music:progress", { verb: "Copying to phone", ...p }));
+    send("music:progress", null);
+    return result;
+  });
+
+  ipcMain.handle("music:createFolder", async (_evt, { rel, name }) => {
+    await musicLib.createFolder(requireConnectedDevice(), rel, name);
+  });
+
+  ipcMain.handle("music:rename", async (_evt, { rel, from, to }) => {
+    await musicLib.rename(requireConnectedDevice(), rel, from, to);
+  });
+
+  ipcMain.handle("music:delete", async (_evt, { rel, names }) => {
+    await musicLib.remove(requireConnectedDevice(), rel, names);
+  });
+
+  ipcMain.handle("music:download", async (_evt, { rel, names }) => {
+    const serial = requireConnectedDevice();
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: "Choose where to save the copies",
+      properties: ["openDirectory", "createDirectory"],
+    });
+    if (result.canceled || !result.filePaths[0]) return null;
+    const dest = result.filePaths[0];
+    const out = await musicLib.download(serial, rel, names, dest, (p) => send("music:progress", { verb: "Saving to computer", ...p }));
+    send("music:progress", null);
+    return { ...out, dest };
+  });
+
+  ipcMain.handle("music:openFolder", (_evt, dest) => {
+    if (typeof dest === "string" && fs.existsSync(dest)) shell.openPath(dest);
+  });
+
+  ipcMain.handle("music:info", async (_evt, { rel, name }) => {
+    return musicLib.getTrackInfo(requireConnectedDevice(), rel, name, store.getCacheDir());
   });
 
   ipcMain.handle("ringtones:list", async () => {
@@ -1325,6 +1572,61 @@ function registerIpc() {
     send("toast", { message: "Note deleted" });
   });
 
+  ipcMain.handle("contacts:list", async () => {
+    const selector = lightDeviceSelector();
+    return lightLib.contactsList(selector);
+  });
+
+  ipcMain.handle("contacts:add", async (_evt, { firstName, lastName, number }) => {
+    const selector = lightDeviceSelector();
+    const contact = await lightLib.contactsAdd(firstName, lastName || null, number, selector);
+    send("toast", { message: "Contact added" });
+    return contact;
+  });
+
+  ipcMain.handle("contacts:update", async (_evt, { contactId, firstName, lastName, number }) => {
+    const selector = lightDeviceSelector();
+    return lightLib.contactsUpdate(contactId, { firstName, lastName, number }, selector);
+  });
+
+  ipcMain.handle("contacts:remove", async (_evt, contactId) => {
+    const selector = lightDeviceSelector();
+    await lightLib.contactsDelete(contactId, selector);
+    send("toast", { message: "Contact deleted" });
+  });
+
+  // Picks the .vcf itself (rather than taking a path from the renderer,
+  // which can't see the real filesystem — see index.html's CSP) then
+  // re-lists contacts so the caller gets back the merged, post-import set
+  // in one round trip instead of a bare "N imported" count it would have to
+  // turn into a second contacts:list call anyway.
+  ipcMain.handle("contacts:import", async () => {
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: "Import contacts from a vCard file",
+      filters: [{ name: "vCard", extensions: ["vcf"] }],
+      properties: ["openFile"],
+    });
+    if (result.canceled || !result.filePaths[0]) return null;
+    const selector = lightDeviceSelector();
+    const info = await lightLib.contactsImport(result.filePaths[0], selector);
+    const contacts = await lightLib.contactsList(selector);
+    send("toast", { message: `Imported ${info.contactCount} contact${info.contactCount === 1 ? "" : "s"}` });
+    return contacts;
+  });
+
+  ipcMain.handle("contacts:export", async () => {
+    const result = await dialog.showSaveDialog(mainWindow, {
+      title: "Export contacts to a vCard file",
+      defaultPath: "contacts.vcf",
+      filters: [{ name: "vCard", extensions: ["vcf"] }],
+    });
+    if (result.canceled || !result.filePath) return null;
+    const selector = lightDeviceSelector();
+    const info = await lightLib.contactsExport(result.filePath, selector);
+    send("toast", { message: `Exported ${info.contactCount} contact${info.contactCount === 1 ? "" : "s"}` });
+    return info;
+  });
+
   ipcMain.handle("lightos:list", async () => {
     const selector = lightDeviceSelector();
     return lightLib.toolsList(selector);
@@ -1345,6 +1647,24 @@ function registerIpc() {
   });
 
   ipcMain.handle("marketplace:list", () => marketplaceLib.fetchApps());
+  // The catalog's own latest_release can lag well behind GitHub, so the
+  // detail page asks GitHub directly. Returns null if it can't tell.
+  ipcMain.handle("marketplace:liveRelease", async (_evt, repoUrl) => {
+    try {
+      const parsed = github.parseRepoUrl(repoUrl);
+      if (!parsed) return null;
+      const rels = (await github.fetchReleases(parsed.owner, parsed.repo, githubToken())).filter((r) => !r.prerelease);
+      const rel = rels[0];
+      if (!rel) return null;
+      return {
+        version: rel.version,
+        date: rel.publishedAt || "",
+        url: `https://github.com/${parsed.owner}/${parsed.repo}/releases/tag/${encodeURIComponent(rel.version)}`,
+      };
+    } catch {
+      return null;
+    }
+  });
 
   ipcMain.handle("window:minimize", () => mainWindow?.minimize());
   ipcMain.handle("window:toggleMaximize", () => {
@@ -1354,6 +1674,37 @@ function registerIpc() {
   });
   ipcMain.handle("window:close", () => mainWindow?.close());
   ipcMain.handle("window:isMaximized", () => !!mainWindow?.isMaximized());
+
+  ipcMain.handle("update:getSettings", () => ({
+    enabled: store.getSettings().autoUpdateEnabled !== false,
+    currentVersion: app.getVersion(),
+    skippedVersion: store.getSettings().skippedUpdateVersion || null,
+  }));
+
+  // "Skip this update": remember that release tag so the startup prompt stays
+  // quiet for it. A newer release has a different tag, so it prompts again.
+  ipcMain.handle("update:skip", (_evt, version) => {
+    store.setSettings({ skippedUpdateVersion: version || null });
+    return { skippedVersion: version || null };
+  });
+
+  ipcMain.handle("update:setEnabled", (_evt, enabled) => {
+    store.setSettings({ autoUpdateEnabled: !!enabled });
+    return { enabled: !!enabled };
+  });
+
+  // Works regardless of the auto-update setting — the toggle only governs
+  // whether a check happens unprompted at startup (see
+  // updaterLib.checkOnStartupIfEnabled), not whether one's available at all.
+  ipcMain.handle("update:check", () => {
+    updaterLib.checkForUpdates();
+  });
+
+  // The user said yes to the "update available" prompt — only now does
+  // anything get downloaded/installed (see updater.js's installUpdate).
+  ipcMain.handle("update:install", () => {
+    updaterLib.installUpdate();
+  });
 }
 
 // ---------- lifecycle ----------
@@ -1421,14 +1772,28 @@ if (!gotLock) {
     const initialUrl = process.argv.find((arg) => arg.startsWith("lpm://"));
     if (initialUrl) handleDeepLink(initialUrl);
 
+    // macOS: closing the window leaves the app running in the Dock, and
+    // window-all-closed below stops device polling — so restart it when the
+    // Dock icon brings a fresh window back.
     app.on("activate", () => {
-      if (BrowserWindow.getAllWindows().length === 0) createWindow();
+      if (BrowserWindow.getAllWindows().length === 0) {
+        createWindow();
+        if (!pollTimer) {
+          pollDevice();
+          pollTimer = setInterval(pollDevice, DEVICE_POLL_MS);
+        }
+      }
     });
   });
 
   app.on("window-all-closed", () => {
     if (pollTimer) clearInterval(pollTimer);
+    pollTimer = null;
     stopLogcat();
     if (process.platform !== "darwin") app.quit();
   });
+
+  // Stop the phone's screen-mirroring server (see scrcpy.js) along with the
+  // app, rather than leaving it streaming.
+  app.on("will-quit", () => scrcpyLib.stop());
 }

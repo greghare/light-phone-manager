@@ -40,6 +40,7 @@ const { app } = require("electron");
 // "notes need the bundled Light CLI" error rather than trying to run it.
 const RUN_LIGHT_SCRIPT = "run_light.py";
 const NOTES_SCRIPT = "notes_cli.py";
+const MUSIC_SCRIPT = "music_cli.py"; // music upload with streamed progress + processing status
 
 function pythonRelPath() {
   return process.platform === "win32"
@@ -72,4 +73,4 @@ function resolveLightCommand(script = RUN_LIGHT_SCRIPT) {
   return { command: fallback, args: [], bundled: false };
 }
 
-module.exports = { resolveLightCommand, RUN_LIGHT_SCRIPT, NOTES_SCRIPT };
+module.exports = { resolveLightCommand, RUN_LIGHT_SCRIPT, NOTES_SCRIPT, MUSIC_SCRIPT };

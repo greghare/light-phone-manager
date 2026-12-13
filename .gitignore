@@ -5,5 +5,6 @@ resources/platform-tools/*/
 resources/light-cli/win32/
 resources/light-cli/darwin/
 resources/light-cli/linux/
+resources/scrcpy/
 *.log
 .DS_Store

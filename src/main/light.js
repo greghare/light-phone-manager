@@ -36,15 +36,16 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const crypto = require("crypto");
-const { resolveLightCommand, NOTES_SCRIPT } = require("./lightPath");
+const { spawn } = require("child_process");
+const { resolveLightCommand, NOTES_SCRIPT, MUSIC_SCRIPT } = require("./lightPath");
 
 // `stdin`, when given, is written to the child and the pipe closed right
-// away — needed for commands like `podcasts delete`, which ask
-// `click.confirm("Unfollow?")` on stdin before doing anything and have no
-// --yes/-f flag to skip it. This module only ever calls that after already
-// asking the user to confirm in the UI (see podcastsDelete), so answering
-// "y" here isn't skipping a real confirmation — it's just relaying the one
-// that already happened.
+// away, for a command that asks for confirmation on stdin and has no flag to
+// skip it. Nothing needs this any more: since light 0.6.0 every mutating
+// command (podcasts add/delete, tools add/remove, contacts ...) takes --yes,
+// and WITHOUT it the CLI prompts "Continue? [y/N]:" and fails when there's
+// nobody to answer. This module only ever mutates after the user already
+// confirmed in the UI, so each of those calls passes --yes itself.
 function run(args, opts = {}) {
   const resolved = resolveLightCommand(opts.script);
   if (!resolved) {
@@ -59,7 +60,14 @@ function run(args, opts = {}) {
         timeout: opts.timeout || 30000,
         // NO_COLOR keeps ANSI escapes out of error text; PYTHONIOENCODING/
         // PYTHONUTF8 keep non-ASCII podcast titles etc. intact in JSON output.
-        env: { ...process.env, NO_COLOR: "1", PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1" },
+        //
+        // PYTHONDONTWRITEBYTECODE: without it Python writes __pycache__/*.pyc
+        // into the install dir (resources/light-cli/...), whose paths exceed
+        // Windows' 260-char limit (the CLI's generated API-client modules
+        // have very long names). NSIS's uninstaller can't move those files,
+        // so every later upgrade over this install failed with "Failed to
+        // uninstall old application files...: 2".
+        env: { ...process.env, NO_COLOR: "1", PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1", PYTHONDONTWRITEBYTECODE: "1" },
       },
       (err, stdout, stderr) => {
         if (err) {
@@ -202,7 +210,7 @@ function mapPodcasts(data) {
 // here to fill in "not installed" for whatever's missing from that list.
 // Titles are just the id capitalized; the CLI doesn't expose nicer display
 // names for tools that aren't installed yet.
-const TOOL_CATALOG = ["alarm", "album", "authenticator", "calculator", "calendar", "camera", "directions", "directory", "hotspot", "music", "notes", "podcasts", "timer", "weather"].map((id) => ({
+const TOOL_CATALOG = ["alarm", "album", "authenticator", "calculator", "calendar", "camera", "directions", "directory", "hotspot", "music", "notes", "podcasts", "rideshare", "timer", "weather"].map((id) => ({
   id,
   title: id.charAt(0).toUpperCase() + id.slice(1),
 }));
@@ -314,11 +322,11 @@ async function podcastsList(selector) {
 }
 
 async function podcastsAdd(rssUrl, selector) {
-  await run([...deviceArgs(selector), "podcasts", "add", rssUrl]);
+  await run([...deviceArgs(selector), "podcasts", "add", rssUrl, "--yes"]);
 }
 
 async function podcastsDelete(title, selector) {
-  await run([...deviceArgs(selector), "podcasts", "delete", title], { stdin: "y\n" });
+  await run([...deviceArgs(selector), "podcasts", "delete", title, "--yes"]);
 }
 
 // Metadata only (title/type/updated-at) — no preview, no content — to keep
@@ -371,6 +379,149 @@ async function notesDelete(noteId, selector) {
   await runNotesJson([...deviceArgs(selector), "delete", noteId]);
 }
 
+// `light contacts`'s own JSON keys are snake_case dataclass fields
+// (light_api's LightContact) — normalize to camelCase like every other
+// mapper here. `last_name` is the only optional field (the CLI's `--last`
+// has no default besides None).
+function mapContact(c) {
+  return { id: c.id || "", firstName: c.first_name || "", lastName: c.last_name || "", number: c.number || "" };
+}
+
+function contactDisplayName(c) {
+  return [c.firstName, c.lastName].filter(Boolean).join(" ").trim();
+}
+
+// Every field is returned in full by `contacts list` (unlike notesList,
+// there's no separate lightweight-list vs. full-get split for contacts — a
+// contact record is just id/first/last/number, no big lazily-fetched
+// content field), so selecting a row in the UI never needs its own
+// contacts:get round trip. Sorted by display name for a stable, predictable
+// list — the CLI itself returns whatever order the account's own API gives.
+async function contactsList(selector) {
+  const data = await runJson([...deviceArgs(selector), "contacts", "list"]);
+  return data.map(mapContact).sort((a, b) => contactDisplayName(a).localeCompare(contactDisplayName(b), undefined, { sensitivity: "base" }));
+}
+
+async function contactsAdd(firstName, lastName, number, selector) {
+  const args = [...deviceArgs(selector), "contacts", "add", "--first", firstName, "--num", number, "--yes"];
+  if (lastName) args.push("--last", lastName);
+  const data = await runJson(args);
+  return mapContact(data);
+}
+
+// `first_name`/`last_name`/`number` are each independently optional at the
+// CLI layer (only the ones passed get changed — see cli.py's contacts_update,
+// which merges onto the existing record before calling the API's
+// full-replace update_contact), same as notesUpdate above.
+async function contactsUpdate(contactId, { firstName, lastName, number } = {}, selector) {
+  const args = [...deviceArgs(selector), "contacts", "update", contactId, "--yes"];
+  if (firstName != null) args.push("--first", firstName);
+  if (lastName != null) args.push("--last", lastName);
+  if (number != null) args.push("--num", number);
+  const data = await runJson(args);
+  return mapContact(data);
+}
+
+async function contactsDelete(contactId, selector) {
+  await runJson([...deviceArgs(selector), "contacts", "delete", contactId, "--yes"]);
+}
+
+// `path` is a local file this app already picked via a save/open dialog (see
+// main.js), so —unlike podcastsDelete/toolsUninstall's stdin-confirm— these
+// pass `--yes` themselves rather than piping "y\n": the confirmation already
+// happened in the UI (or, for import, is exactly what the user meant by
+// choosing the file in the first place).
+async function contactsImport(filePath, selector) {
+  const data = await runJson([...deviceArgs(selector), "contacts", "import", filePath, "--yes"]);
+  return { path: (data && data.path) || filePath, contactCount: (data && data.contact_count) || 0 };
+}
+
+async function contactsExport(filePath, selector) {
+  const data = await runJson([...deviceArgs(selector), "contacts", "export", filePath]);
+  return { savedTo: (data && data.saved_to) || filePath, contactCount: (data && data.contact_count) || 0 };
+}
+
+// Music in the Light Account (the "LightOS" side of the Music screen). The
+// CLI can list, upload and delete tracks, but has no download command, so
+// those are the only operations the app offers for cloud music. Tracks are
+// identified by `audio_id`; a track that sits in several playlists is listed
+// once per playlist item, so duplicates by audio_id are collapsed.
+function mapTrack(t) {
+  return { id: t.audio_id || "", title: t.title || "", artist: t.artist || "", album: t.album || "", filename: t.filename || "" };
+}
+
+async function musicList(selector) {
+  const data = await runJson([...deviceArgs(selector), "music", "list"]);
+  const seen = new Set();
+  return data
+    .map(mapTrack)
+    .filter((t) => t.id && !seen.has(t.id) && seen.add(t.id))
+    .sort((a, b) => (a.artist || "").localeCompare(b.artist || "", undefined, { sensitivity: "base" }) || (a.album || "").localeCompare(b.album || "", undefined, { sensitivity: "base" }) || a.title.localeCompare(b.title, undefined, { sensitivity: "base" }));
+}
+
+async function musicCapacity(selector) {
+  const data = await runJsonResult(run([...deviceArgs(selector), "music", "capacity", "--json"]));
+  return data ? { total: data.total_capacity || 0, used: data.used_capacity || 0, remaining: data.remaining_capacity || 0 } : null;
+}
+
+// Files and/or folders; folders are walked recursively. Uploading can take a
+// long time (conversion + transfer), hence the generous timeout.
+// Streams progress events (see music_cli.py for their shape) to `onEvent`
+// and resolves with the final "done" event. Falls back to the plain CLI
+// (no progress) when the bundled helper isn't available, e.g. with an
+// LTM_LIGHT_PATH override.
+async function musicUpload(paths, selector, onEvent = () => {}) {
+  const resolved = resolveLightCommand(MUSIC_SCRIPT);
+  if (!resolved) {
+    await run([...deviceArgs(selector), "music", "upload", ...paths, "--recursive", "--yes"], { timeout: 60 * 60 * 1000 });
+    return { event: "done", uploaded: null, failed: 0, skipped: 0 };
+  }
+  return new Promise((resolve, reject) => {
+    const child = spawn(resolved.command, [...resolved.args, ...deviceArgs(selector), "upload", ...paths], {
+      env: { ...process.env, NO_COLOR: "1", PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1", PYTHONDONTWRITEBYTECODE: "1" },
+      windowsHide: true,
+    });
+    let buf = "";
+    let done = null;
+    let failure = null;
+    let stderr = "";
+    const handleLine = (line) => {
+      const ev = tryParseJson(line.trim());
+      if (!ev || !ev.event) return;
+      if (ev.event === "done") done = ev;
+      else if (ev.event === "error") failure = ev.error;
+      onEvent(ev);
+    };
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      buf += chunk;
+      let i;
+      while ((i = buf.indexOf("\n")) >= 0) {
+        handleLine(buf.slice(0, i));
+        buf = buf.slice(i + 1);
+      }
+    });
+    child.stderr.on("data", (d) => (stderr += d));
+    child.on("error", reject);
+    child.on("close", (code) => {
+      if (buf.trim()) handleLine(buf);
+      if (done) return resolve(done);
+      reject(new Error(failure || stderr.trim() || `The upload stopped unexpectedly (exit ${code}).`));
+    });
+  });
+}
+
+// { processing, failed, total, used, remaining } — "processing" is how many
+// uploaded tracks Light's servers haven't finished with yet; those don't
+// appear in the track list until they're done.
+async function musicStatus(selector) {
+  return runJsonResult(run([...deviceArgs(selector), "status"], { script: MUSIC_SCRIPT }));
+}
+
+async function musicDelete(audioIds, selector) {
+  await run([...deviceArgs(selector), "music", "delete", "--id", audioIds.join(","), "--yes"], { timeout: 120000 });
+}
+
 // Light OS "tools" here means the phone's own built-in apps (Alarm,
 // Calculator, Podcasts, etc.) that can be individually added to or removed
 // from a device — distinct from this app's own "Repos"/"Installed" (which
@@ -388,14 +539,13 @@ async function toolsList(selector) {
 }
 
 async function toolsInstall(id, selector) {
-  await run([...deviceArgs(selector), "tools", "add", id]);
+  await run([...deviceArgs(selector), "tools", "add", id, "--yes"]);
 }
 
-// `tools remove` asks `click.confirm("Remove {name}?")` on stdin before
-// doing anything — same as podcastsDelete above, answering "y" here just
-// relays the confirmation already shown in this app's own UI.
+// --yes skips the CLI's own "Remove?" prompt; the confirmation the user
+// actually answered is the one shown in this app's UI before this is called.
 async function toolsUninstall(id, selector) {
-  await run([...deviceArgs(selector), "tools", "remove", id], { stdin: "y\n" });
+  await run([...deviceArgs(selector), "tools", "remove", id, "--yes"]);
 }
 
 module.exports = {
@@ -411,6 +561,17 @@ module.exports = {
   notesCreate,
   notesUpdate,
   notesDelete,
+  contactsList,
+  contactsAdd,
+  contactsUpdate,
+  contactsDelete,
+  contactsImport,
+  contactsExport,
+  musicList,
+  musicCapacity,
+  musicUpload,
+  musicStatus,
+  musicDelete,
   toolsList,
   toolsInstall,
   toolsUninstall,
