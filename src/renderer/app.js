@@ -237,7 +237,7 @@ const state = {
   section: "tools", // "tools" | "media" | "music" | "install" | "settings" | "ringtones" | "podcasts" | "notes" | "lightos" | "marketplace"
   settingsTab: "light", // "light" | "manager" | "about" — which tab of the Settings screen is showing
   repos: [],
-  nav: "repos",
+  nav: "installed",
   category: "all",
   selectedId: null,
   showAddRepo: false,
@@ -284,7 +284,8 @@ const state = {
   contextMenu: null, // { x, y, repoId }
   appLogs: null, // { repoId, lines: string[], loading, error }
   osSettings: { animationsOn: null, showExternalTools: null, chromiumAvailable: null, chromiumHidden: null }, // null = unknown (no device connected yet)
-  launchers: { list: [], current: null, loading: false, busy: false }, // home-screen apps on the phone, see renderLauncherRow  osSettingsBusy: {},// { animations?: bool, showExternalTools?: bool, chromium?: bool }
+  launchers: { list: [], current: null, loading: false, busy: false }, // home-screen apps on the phone, see renderLauncherRow
+  osSettingsBusy: {},// { animations?: bool, showExternalTools?: bool, chromium?: bool }
   osSettingsBaseline: null, // { animationsOn, showExternalTools } as first observed this device connection — the value LightOS is actually running with until a reboot
   musicPath: "", // folder being shown, relative to the phone's Music folder ("" = Music itself)
   music: { path: null, entries: [], totalAudio: null }, // last listing, see music.js listFolder
@@ -299,6 +300,16 @@ const state = {
   musicNewFolder: null, // the inline "new folder" name field's text while it's open
   musicRenaming: null, // name being renamed inline
   musicRenameValue: "",
+  onboardingDone: null, // null = not known yet (nothing is drawn), false = show onboarding, true = done
+  onboardingStep: 1, // 1 = features, 2 = warning (must be accepted), 3 = setup
+  onboardingAgreed: false,
+  setupHelpOpen: false, // the setup instructions popup, opened from the top bar
+  musicDefault: undefined, // undefined = not loaded yet, null = not chosen (show onboarding), "cloud" | "local"
+  musicSource: "local", // which side of the Music screen is showing
+  musicCloud: { tracks: [], capacity: null, loading: false, loaded: false, error: null },
+  musicCloudSelected: {},
+  musicCloudPath: [], // [artist, album] drill-down
+  musicCloudUpload: null, // live upload/processing progress, see musicCloudUploadPaths
   musicPlaying: null, // "<path>/<name>" loaded in musicAudio
   ringtones: { ringtones: [], alerts: [] },
   ringtonesLoading: false,
@@ -474,9 +485,25 @@ function renderTopBar() {
   <div data-titlebar style="height:48px;flex-shrink:0;display:flex;align-items:center;gap:10px;padding-left:16px;-webkit-app-region:drag">
     <div style="width:8px;height:8px;border-radius:50%;flex-shrink:0;background:${dotColor}"></div>
     <div style="font-size:14px;font-weight:500;color:#fff;white-space:nowrap">Light Phone 3</div>
-    <div style="font-size:13px;color:rgba(255,255,255,0.45);white-space:nowrap">${esc(statusText)}</div>
+    ${
+      d.status === "connected"
+        ? `<div style="font-size:13px;color:rgba(255,255,255,0.45);white-space:nowrap">${esc(statusText)}</div>`
+        : `<div data-action="openSetupHelp" title="How to set up your Light Phone 3" style="display:flex;align-items:center;gap:6px;font-size:13px;color:rgba(255,255,255,0.45);white-space:nowrap;cursor:pointer;-webkit-app-region:no-drag" onmouseover="this.style.color='#fff'" onmouseout="this.style.color='rgba(255,255,255,0.45)'">${helpIcon()}<span>${esc(statusText)}</span></div>`
+    }
     <div style="flex:1"></div>
     <div style="display:flex;align-items:center;gap:8px;-webkit-app-region:no-drag;padding-right:10px">
+      ${
+        state.musicPlaying
+          ? (() => {
+              const name = state.musicPlaying.split("/").pop();
+              const live = !musicAudio.paused;
+              return `<button data-action="musicShowNowPlaying" title="${live ? "Now playing" : "Paused"}: ${esc(name)}" aria-label="Show now playing" style="background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.25);color:#fff;height:28px;padding:0 10px;border-radius:6px;display:flex;align-items:center;gap:8px;cursor:pointer;max-width:240px" onmouseover="this.style.background='rgba(255,255,255,0.12)'" onmouseout="this.style.background='rgba(255,255,255,0.06)'">
+                <span class="lp-eq${live ? "" : " paused"}"><i></i><i></i><i></i></span>
+                <span style="font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(musicNowPlayingLabel())}</span>
+              </button>`;
+            })()
+          : ""
+      }
       ${
         updatable.length > 0
           ? `<button data-action="updateAll" style="background:transparent;border:1px solid rgba(245,166,35,0.5);color:#f5a623;font-size:12px;font-weight:600;padding:6px 12px;border-radius:6px;cursor:pointer" ${state.updateAllRunning ? "disabled" : ""}>${state.updateAllRunning ? "Updating…" : `Update all (${updatable.length})`}</button>`
@@ -2076,8 +2103,8 @@ function renderAboutContent() {
   `;
 }
 
-function playIcon() {
-  return `<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 3 20 12 6 21 6 3"></polygon></svg>`;
+function playIcon(size = 14) {
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 3 20 12 6 21 6 3"></polygon></svg>`;
 }
 
 function stopIcon() {
@@ -2245,14 +2272,22 @@ function fileIcon(size = 16) {
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>`;
 }
 
-function pauseIcon() {
-  return `<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"></rect><rect x="14" y="4" width="4" height="16" rx="1"></rect></svg>`;
+function pauseIcon(size = 14) {
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"></rect><rect x="14" y="4" width="4" height="16" rx="1"></rect></svg>`;
 }
 
 function checkbox(checked, attrs) {
   return `<div ${attrs} style="width:16px;height:16px;border-radius:4px;border:1.5px solid ${checked ? "#fff" : "rgba(255,255,255,0.3)"};background:${checked ? "#fff" : "transparent"};display:flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0">${
     checked ? `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>` : ""
   }</div>`;
+}
+
+// Small button for the music selection bar.
+function barBtn(action, label, data = {}, { disabled = false, danger = false, ghost = false } = {}) {
+  const attrs = Object.entries(data).map(([k, v]) => `data-${k}="${esc(v)}"`).join(" ");
+  const color = disabled ? "rgba(255,255,255,0.3)" : danger ? "rgba(255,120,110,0.95)" : ghost ? "rgba(255,255,255,0.6)" : "#fff";
+  const border = danger && !disabled ? "rgba(255,120,110,0.45)" : ghost ? "transparent" : "rgba(255,255,255,0.25)";
+  return `<button ${disabled ? "disabled" : `data-action="${action}" ${attrs}`} style="background:transparent;border:1px solid ${border};color:${color};font-size:12px;font-weight:600;padding:5px 12px;border-radius:6px;cursor:${disabled ? "default" : "pointer"};font-family:inherit;white-space:nowrap">${label}</button>`;
 }
 
 function musicSelectedNames() {
@@ -2281,7 +2316,7 @@ function renderMusicRow(e) {
     ? `<input data-bind="musicRenameValue" data-music-field="rename" data-autofocus value="${esc(state.musicRenameValue)}" style="width:100%;background:transparent;border:none;border-bottom:1px solid rgba(255,255,255,0.5);color:#fff;font-size:14px;padding:3px 0;outline:none">`
     : title
     ? `<div style="font-size:14px;font-weight:600;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(title)}</div>
-       <div style="font-size:11px;color:rgba(255,255,255,0.35);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(e.name)}</div>`
+       <div style="font-size:11px;color:rgba(255,255,255,0.35);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(e.name)}</div>`
     : `<div style="font-size:14px;font-weight:600;color:${e.type === "file" && !e.audio ? "rgba(255,255,255,0.7)" : "#fff"};white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(e.name)}</div>`;
   const cell = (v) => `<div style="font-size:13px;color:${muted};white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(v || "")}</div>`;
   return `
@@ -2314,6 +2349,223 @@ function musicProgressHtml() {
 }
 
 function renderMusicView() {
+  if (state.musicDefault === undefined) return `<div style="flex:1"></div>`;
+  if (state.musicDefault === null) return renderMusicOnboarding();
+  return state.musicSource === "cloud" ? renderMusicCloudView() : renderMusicLocalView();
+}
+
+function cloudIcon(size = 56, color = "#fff") {
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7 18.5H17.5A3 3 0 0 0 17.9 12.55A5.2 5.2 0 0 0 8.4 10.9A3.9 3.9 0 0 0 7 18.5Z"></path></svg>`;
+}
+
+function phoneIcon(size = 56, color = "#fff") {
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2.5"></rect><circle cx="12" cy="18.5" r="1.1"></circle></svg>`;
+}
+
+// First visit to the Music tab: pick where music lives by default. Either
+// side stays reachable afterwards from the toggle at the top of the screen.
+function renderMusicOnboarding() {
+  const box = (value, icon, label, hint) => `
+    <div data-action="musicChooseDefault" data-value="${value}" style="width:240px;height:240px;border:1px solid rgba(255,255,255,0.25);border-radius:16px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px;cursor:pointer;text-align:center;padding:20px" onmouseover="this.style.background='rgba(255,255,255,0.07)';this.style.borderColor='#fff'" onmouseout="this.style.background='transparent';this.style.borderColor='rgba(255,255,255,0.25)'">
+      ${icon}
+      <div>
+        <div style="font-size:18px;font-weight:600;color:#fff">${label}</div>
+        <div style="font-size:12px;color:rgba(255,255,255,0.45);margin-top:6px;line-height:1.5">${hint}</div>
+      </div>
+    </div>`;
+  return `
+  <div style="flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:32px;padding:24px">
+    <div style="font-size:22px;font-weight:500;color:#fff;letter-spacing:-0.01em">Select your default music experience</div>
+    <div style="display:flex;gap:24px">
+      ${box("cloud", cloudIcon(), "Light Account", "Stored in the cloud")}
+      ${box("local", phoneIcon(), "Local", "Stored on the phone, over USB")}
+    </div>
+    <div style="font-size:12px;color:rgba(255,255,255,0.35)">You can switch between them any time from the Music screen.</div>
+  </div>`;
+}
+
+// The Light Account / Local switch shown at the top of both music views.
+function renderMusicSourceToggle() {
+  const opt = (value, label) => {
+    const on = state.musicSource === value;
+    const color = on ? "#000" : "rgba(255,255,255,0.6)";
+    const icon = value === "cloud" ? cloudIcon(16, color) : phoneIcon(16, color);
+    return `<button data-action="musicSetSource" data-value="${value}" style="border:none;border-radius:6px;padding:5px 12px;font-size:12px;font-weight:600;font-family:inherit;display:inline-flex;align-items:center;gap:6px;cursor:${on ? "default" : "pointer"};background:${on ? "#fff" : "transparent"};color:${color}">${icon}${label}</button>`;
+  };
+  return `<div style="display:inline-flex;gap:2px;padding:2px;border:1px solid rgba(255,255,255,0.25);border-radius:8px;align-self:center;margin-left:14px">${opt("cloud", "Light Account")}${opt("local", "Local")}</div>`;
+}
+
+function formatGB(bytes) {
+  return `${(bytes / 1e9).toFixed(1).replace(/\.0$/, "")} GB`;
+}
+
+function musicCloudGateMessage() {
+  const light = state.light;
+  const settingsLink = `<span data-action="openSettings" data-tab="manager" style="color:#fff;cursor:pointer;text-decoration:underline">Settings</span>`;
+  if (light.installed === false) return { text: "The bundled Light CLI is missing or broken. Try reinstalling Light Phone Manager.", color: "#f5a623" };
+  if (light.loggedIn === null) return { text: "Checking your Light Account…", color: "rgba(255,255,255,0.45)" };
+  if (!light.loggedIn) return { text: `Sign in to your Light Account in ${settingsLink} to manage your music.`, color: "rgba(255,255,255,0.45)" };
+  if (light.devices.length > 1 && !light.selectedDeviceId) return { text: `Multiple Light devices found on this account — choose one in ${settingsLink} first.`, color: "#f5a623" };
+  return null;
+}
+
+// Light Account music is a flat list of tracks, shown as a virtual file browser:
+// Music > Artist > Album > tracks, like the Local view's folders.
+const UNKNOWN_ARTIST = "Unknown Artist";
+const UNKNOWN_ALBUM = "Unknown Album";
+
+function musicCloudEntries() {
+  const path = state.musicCloudPath;
+  const tracks = state.musicCloud.tracks;
+  const byName = (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
+  const group = (list, keyOf) => {
+    const map = new Map();
+    for (const t of list) {
+      const name = keyOf(t);
+      if (!map.has(name)) map.set(name, []);
+      map.get(name).push(t);
+    }
+    return [...map].map(([name, items]) => ({ key: `d:${name}`, type: "dir", name, tracks: items })).sort(byName);
+  };
+  const artistOf = (t) => t.artist || UNKNOWN_ARTIST;
+  const albumOf = (t) => t.album || UNKNOWN_ALBUM;
+  if (path.length === 0) return group(tracks, artistOf);
+  const inArtist = tracks.filter((t) => artistOf(t) === path[0]);
+  if (path.length === 1) return group(inArtist, albumOf);
+  return inArtist
+    .filter((t) => albumOf(t) === path[1])
+    .map((t) => ({ key: `t:${t.id}`, type: "file", name: t.title || t.filename, track: t, tracks: [t] }))
+    .sort(byName);
+}
+
+// Live status line + progress bar for an upload, then for Light's servers
+// finishing with the tracks afterwards.
+function musicCloudProgressHtml() {
+  const u = state.musicCloudUpload;
+  if (!u && !state.musicBusy) return "";
+  let text;
+  let pct = null;
+  if (!u) {
+    text = state.musicBusy;
+  } else if (u.phase === "processing") {
+    text = `Upload finished. Light is still processing ${u.processing} track${u.processing === 1 ? "" : "s"} — they'll appear in the list when it's done…`;
+  } else if (!u.total) {
+    text = u.message || "Preparing…";
+  } else {
+    const done = Object.values(u.pct).reduce((a, b) => a + b, 0);
+    pct = Math.min(100, Math.round(done / u.total));
+    const active = Object.keys(u.pct).filter((n) => u.pct[n] < 100);
+    const label = u.converting && active.includes(u.converting) && u.pct[u.converting] === 0 ? `converting ${u.converting}` : active[0] ? `${active[0]} (${u.pct[active[0]]}%)` : "";
+    text = `Uploading ${Math.min(u.finished + 1, u.total)} of ${u.total}${label ? ` — ${label}` : ""}`;
+  }
+  const bar = pct == null ? "" : `<div style="height:3px;background:rgba(255,255,255,0.15);border-radius:2px;margin-top:6px;overflow:hidden"><div style="height:100%;width:${pct}%;background:#fff"></div></div>`;
+  return `<div style="font-size:12px;color:#fff;font-weight:600;margin-top:6px;margin-bottom:2px">${esc(text)}${pct == null ? "" : ` · ${pct}%`}${bar}</div>`;
+}
+
+function musicCloudSelectedKeys() {
+  const keys = new Set(musicCloudEntries().map((e) => e.key));
+  return Object.keys(state.musicCloudSelected).filter((k) => state.musicCloudSelected[k] && keys.has(k));
+}
+
+function renderMusicCloudBreadcrumbs() {
+  const path = state.musicCloudPath;
+  const crumbs = [{ label: "Music", depth: 0 }, ...path.map((p, i) => ({ label: p, depth: i + 1 }))];
+  return crumbs
+    .map((c, i) => {
+      const last = i === crumbs.length - 1;
+      return `<span ${last ? "" : `data-action="musicCloudGo" data-depth="${c.depth}"`} style="font-size:13px;font-weight:600;color:${last ? "#fff" : "rgba(255,255,255,0.5)"};cursor:${last ? "default" : "pointer"};white-space:nowrap;${last ? "" : "text-decoration:underline"}">${esc(c.label)}</span>`;
+    })
+    .join(`<span style="color:rgba(255,255,255,0.25);font-size:13px;margin:0 6px">›</span>`);
+}
+
+function renderMusicCloudRow(e) {
+  const selected = !!state.musicCloudSelected[e.key];
+  const muted = "rgba(255,255,255,0.45)";
+  const cell = (v) => `<div style="font-size:13px;color:${muted};white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(v || "")}</div>`;
+  const bg = selected ? "rgba(255,255,255,0.05)" : "transparent";
+  const isDir = e.type === "dir";
+  const action = isDir ? "musicCloudOpen" : "musicCloudToggleSelect";
+  const t = e.track;
+  return `
+  <div data-action="${action}" data-key="${esc(e.key)}" data-name="${esc(e.name)}" style="display:grid;grid-template-columns:${MUSIC_COLUMNS};align-items:center;gap:10px;padding:7px 14px;margin:0 10px 1px;border-radius:10px;cursor:pointer;background:${bg}" onmouseover="this.style.background='rgba(255,255,255,0.06)'" onmouseout="this.style.background='${bg}'">
+    ${checkbox(selected, `data-action="musicCloudToggleSelect" data-key="${esc(e.key)}" title="Select"`)}
+    <div style="color:rgba(255,255,255,0.55);display:flex">${isDir ? folderIcon() : musicNoteIcon()}</div>
+    <div style="min-width:0">
+      <div style="font-size:14px;font-weight:600;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(e.name)}</div>
+      ${!isDir && t.filename && t.filename !== e.name ? `<div style="font-size:11px;color:rgba(255,255,255,0.35);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(t.filename)}</div>` : ""}
+    </div>
+    ${isDir ? cell(`${e.tracks.length} track${e.tracks.length === 1 ? "" : "s"}`) : cell(t.artist)}
+    ${isDir ? "<div></div>" : cell(t.album)}
+    <div></div><div></div>
+  </div>`;
+}
+
+function renderMusicCloudView() {
+  const c = state.musicCloud;
+  const gate = musicCloudGateMessage();
+  const busy = !!(state.musicBusy || state.musicCloudUpload);
+  const entries = musicCloudEntries();
+  const selected = musicCloudSelectedKeys();
+  const allSelected = entries.length > 0 && selected.length === entries.length;
+
+  let body;
+  if (gate) body = `<div style="font-size:13px;color:${gate.color};padding:8px 24px;line-height:1.6">${gate.text}</div>`;
+  else if (c.error) body = `<div style="font-size:13px;color:#f5a623;padding:8px 24px;line-height:1.6">${esc(c.error)}</div>`;
+  else if (!c.loaded) body = `<div style="font-size:13px;color:rgba(255,255,255,0.4);padding:8px 24px">Loading your Light Account music…</div>`;
+  else if (entries.length === 0) body = `<div style="padding:50px 24px;text-align:center;font-size:13px;color:rgba(255,255,255,0.35);line-height:1.7">${state.musicCloudPath.length ? "This folder is empty." : "No music in your Light Account yet.<br>Use the upload buttons above to add some."}</div>`;
+  else body = entries.map(renderMusicCloudRow).join("");
+
+  const capacity = c.capacity && c.capacity.total ? `${formatGB(c.capacity.used)} of ${formatGB(c.capacity.total)} used` : "";
+  const showList = !gate && !c.error && c.loaded && entries.length > 0;
+
+  const header = `
+    <div style="padding:22px 24px 10px;flex-shrink:0">
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">
+        <div style="font-size:32px;font-weight:500;color:#fff;letter-spacing:-0.01em">Music</div>
+        ${c.loaded ? `<div style="font-size:15px;font-weight:600;color:rgba(255,255,255,0.3);align-self:baseline;margin-top:14px" title="Tracks in your Light Account">${c.tracks.length}</div>` : ""}
+        ${renderMusicSourceToggle()}
+        <div style="flex:1"></div>
+        ${
+          gate
+            ? ""
+            : `${iconSlot({ icon: uploadIcon(), title: "Upload music files to your Light Account", action: "musicCloudUploadFiles", disabled: busy })}
+               ${iconSlot({ icon: folderUploadIcon(), title: "Upload folders (e.g. albums) to your Light Account", action: "musicCloudUploadFolders", disabled: busy })}
+               ${c.loading || busy ? iconSlot({ spinner: true }) : iconSlot({ icon: refreshIcon(false), title: "Refresh", action: "musicCloudRefresh" })}`
+        }
+      </div>
+      ${capacity ? `<div style="font-size:12px;color:rgba(255,255,255,0.35);margin-bottom:8px">${capacity}</div>` : ""}
+      <div style="display:flex;align-items:center;min-height:22px;flex-wrap:wrap;row-gap:4px">${renderMusicCloudBreadcrumbs()}</div>
+      ${musicCloudProgressHtml()}
+      ${
+        showList
+          ? `
+      <div style="display:grid;grid-template-columns:${MUSIC_COLUMNS};align-items:center;gap:10px;padding:8px 14px;margin:0 -14px;border-bottom:1px solid rgba(255,255,255,0.08);min-height:42px">
+        ${checkbox(allSelected, `data-action="musicCloudToggleSelectAll" title="${allSelected ? "Select none" : "Select all"}"`)}
+        ${
+          selected.length > 0
+            ? `<div style="grid-column:span 6;display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600">
+                <span style="color:#fff;margin-right:6px">${selected.length} selected</span>
+                ${barBtn("musicCloudDeleteSelected", "Delete", {}, { disabled: busy, danger: true })}
+                ${barBtn("musicCloudClearSelection", "Clear", {}, { ghost: true })}
+              </div>`
+            : (entries.every((e) => e.type === "dir") ? ["", "Name", "Contents"] : ["", "Title", "Artist", "Album", "", ""])
+                .map((h) => `<div style="font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:rgba(255,255,255,0.3)">${h}</div>`)
+                .join("")
+        }
+      </div>`
+          : ""
+      }
+    </div>`;
+
+  return `
+  <div data-music-dropzone style="flex:1;min-width:0;display:flex;flex-direction:column;min-height:0;position:relative">
+    ${header}
+    <div data-scroll-key="music-cloud-${esc(state.musicCloudPath.join("/"))}" style="flex:1;min-height:0;overflow-y:auto;padding:4px 0 40px">${body}</div>
+    <div data-music-drop-hint style="display:none;position:absolute;inset:10px;border:2px dashed rgba(255,255,255,0.5);background:rgba(255,255,255,0.04);border-radius:16px;align-items:center;justify-content:center;pointer-events:none;font-size:15px;font-weight:600;color:#fff">Drop to upload to your Light Account</div>
+  </div>`;
+}
+
+function renderMusicLocalView() {
   const notConnected = state.device.status !== "connected";
   const entries = state.music.entries;
   const selected = musicSelectedNames();
@@ -2352,6 +2604,7 @@ function renderMusicView() {
       <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">
         <div style="font-size:32px;font-weight:500;color:#fff;letter-spacing:-0.01em">Music</div>
         ${state.musicTotal != null ? `<div style="font-size:15px;font-weight:600;color:rgba(255,255,255,0.3);align-self:baseline;margin-top:14px" title="Audio files in the Music folder and its subfolders">${state.musicTotal}</div>` : ""}
+        ${renderMusicSourceToggle()}
         <div style="flex:1"></div>
         ${
           notConnected
@@ -2367,18 +2620,18 @@ function renderMusicView() {
       ${
         !notConnected && !state.musicError && entries.length > 0
           ? `
-      <div style="display:grid;grid-template-columns:${MUSIC_COLUMNS};align-items:center;gap:10px;padding:12px 14px 6px;margin:0 10px;border-bottom:1px solid rgba(255,255,255,0.08);min-height:42px">
+      <div style="display:grid;grid-template-columns:${MUSIC_COLUMNS};align-items:center;gap:10px;padding:8px 14px;margin:0 -14px;border-bottom:1px solid rgba(255,255,255,0.08);min-height:42px">
         ${checkbox(allSelected, `data-action="musicToggleSelectAll" title="${allSelected ? "Select none" : "Select all"}"`)}
         ${
           selected.length > 0
-            ? `<div style="grid-column:span 6;display:flex;align-items:center;gap:16px;font-size:12px;font-weight:600">
-                <span style="color:#fff">${selected.length} selected</span>
-                ${selected.length === 1 ? `<span data-action="musicStartRename" data-name="${esc(selected[0])}" style="color:#fff;cursor:pointer;text-decoration:underline">Rename</span>` : ""}
-                <span ${busy ? "" : `data-action="musicDownloadSelected"`} style="color:${busy ? "rgba(255,255,255,0.3)" : "#fff"};cursor:pointer;text-decoration:underline">Save to computer…</span>
-                <span ${busy ? "" : `data-action="musicDeleteSelected"`} style="color:${busy ? "rgba(255,255,255,0.3)" : "rgba(255,120,110,0.9)"};cursor:pointer;text-decoration:underline">Delete</span>
-                <span data-action="musicClearSelection" style="color:rgba(255,255,255,0.5);cursor:pointer">Clear</span>
+            ? `<div style="grid-column:span 6;display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600">
+                <span style="color:#fff;margin-right:6px">${selected.length} selected</span>
+                ${selected.length === 1 ? barBtn("musicStartRename", "Rename", { name: selected[0] }) : ""}
+                ${barBtn("musicDownloadSelected", "Save to computer…", {}, { disabled: busy })}
+                ${barBtn("musicDeleteSelected", "Delete", {}, { disabled: busy, danger: true })}
+                ${barBtn("musicClearSelection", "Clear", {}, { ghost: true })}
               </div>`
-            : ["", "Title", "Artist", "Album", "Length", "Size"]
+            : (entries.every((e) => e.type === "dir") ? ["", "Name", "Contents"] : ["", "Title", "Artist", "Album", "Length", "Size"])
                 .map((h, i) => `<div style="font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:rgba(255,255,255,0.3);${i >= 4 ? "text-align:right" : ""}">${h}</div>`)
                 .join("")
         }
@@ -2407,6 +2660,7 @@ function renderMusicDetail() {
   const isCurrent = state.musicPlaying === key;
   const playing = isCurrent && !musicAudio.paused;
   const canPlay = e.audio && info.url;
+  const seekValue = isCurrent && musicAudio.duration ? Math.round((musicAudio.currentTime / musicAudio.duration) * 1000) : 0;
   const title = info.title || musicDisplayTitle(e) || name;
   const artist = info.artist || e.artist;
   const album = info.album || e.album;
@@ -2428,8 +2682,8 @@ function renderMusicDetail() {
   ].filter(([, v]) => v != null && v !== "");
 
   const cover = info.coverUrl
-    ? `<img src="${esc(info.coverUrl)}" draggable="false" style="width:100%;aspect-ratio:1;object-fit:cover;border-radius:12px;display:block;background:#111">`
-    : `<div style="width:100%;aspect-ratio:1;border-radius:12px;border:1px solid rgba(255,255,255,0.12);display:flex;align-items:center;justify-content:center;color:rgba(255,255,255,0.25)">${e.audio ? musicNoteIcon(56) : fileIcon(56)}</div>`;
+    ? `<img src="${esc(info.coverUrl)}" draggable="false" style="width:100%;aspect-ratio:1;object-fit:cover;display:block;background:#111">`
+    : `<div style="width:100%;aspect-ratio:1;border:1px solid rgba(255,255,255,0.12);display:flex;align-items:center;justify-content:center;color:rgba(255,255,255,0.25)">${e.audio ? musicNoteIcon(56) : fileIcon(56)}</div>`;
 
   return `
   <div data-scroll-key="music-detail" style="width:340px;flex-shrink:0;overflow-y:auto;border-left:1px solid rgba(255,255,255,0.08);position:relative">
@@ -2442,12 +2696,19 @@ function renderMusicDetail() {
       ${
         e.audio
           ? `
-      <div style="display:flex;align-items:center;gap:10px;margin-top:18px">
-        <button ${canPlay ? `data-action="musicTogglePlay"` : "disabled"} title="${playing ? "Pause" : "Play"}" style="width:36px;height:36px;border-radius:50%;border:none;background:${canPlay ? "#fff" : "rgba(255,255,255,0.15)"};color:#000;display:flex;align-items:center;justify-content:center;cursor:${canPlay ? "pointer" : "default"};flex-shrink:0">${
-              info.loading ? `<div style="width:14px;height:14px;border-radius:50%;border:2px solid rgba(0,0,0,0.2);border-top-color:#000;animation:lp-spin 0.8s linear infinite"></div>` : playing ? pauseIcon() : playIcon()
+      <div style="margin-top:22px">
+        <input type="range" class="lp-seek" data-music-seek min="0" max="1000" value="${seekValue}" style="--lp-progress:${seekValue / 10}%" ${isCurrent ? "" : "disabled"}>
+        <div style="display:flex;justify-content:space-between;font-size:12px;color:#fff;font-variant-numeric:tabular-nums;margin-top:2px">
+          <span data-music-time>${musicElapsedText(isCurrent)}</span>
+          <span data-music-total>${musicTotalText(isCurrent, info, e)}</span>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:center;gap:28px;margin-top:10px">
+          <button class="lp-ctrl" ${isCurrent ? `data-action="musicSkip" data-delta="-10"` : "disabled"} title="Back 10 seconds">${rewindIcon()}</button>
+          <button class="lp-ctrl" ${canPlay ? `data-action="musicTogglePlay"` : "disabled"} title="${playing ? "Pause" : "Play"}">${
+              info.loading ? `<div style="width:18px;height:18px;border-radius:50%;border:2px solid rgba(255,255,255,0.25);border-top-color:#fff;animation:lp-spin 0.8s linear infinite"></div>` : playing ? pauseIcon(30) : playIcon(30)
             }</button>
-        <input type="range" data-music-seek min="0" max="1000" value="${isCurrent && musicAudio.duration ? Math.round((musicAudio.currentTime / musicAudio.duration) * 1000) : 0}" ${isCurrent ? "" : "disabled"} style="flex:1;accent-color:#fff">
-        <div data-music-time style="font-size:11px;color:rgba(255,255,255,0.5);font-variant-numeric:tabular-nums;white-space:nowrap">${musicTimeText(isCurrent)}</div>
+          <button class="lp-ctrl" ${isCurrent ? `data-action="musicSkip" data-delta="10"` : "disabled"} title="Forward 10 seconds">${forwardIcon()}</button>
+        </div>
       </div>`
           : ""
       }
@@ -2475,13 +2736,44 @@ function musicTimeText(isCurrent) {
   return `${formatDuration(musicAudio.currentTime)} / ${formatDuration(musicAudio.duration)}`;
 }
 
+function musicElapsedText(isCurrent) {
+  return isCurrent && isFinite(musicAudio.currentTime) ? formatDuration(musicAudio.currentTime) : "0:00";
+}
+
+function musicTotalText(isCurrent, info, e) {
+  if (isCurrent && isFinite(musicAudio.duration)) return formatDuration(musicAudio.duration);
+  const sec = info.durationSec || (e.durationMs ? e.durationMs / 1000 : 0);
+  return sec ? formatDuration(sec) : "0:00";
+}
+
+function rewindIcon() {
+  return `<svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor"><polygon points="11 5 2 12 11 19"></polygon><polygon points="22 5 13 12 22 19"></polygon></svg>`;
+}
+
+function forwardIcon() {
+  return `<svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor"><polygon points="13 5 22 12 13 19"></polygon><polygon points="2 5 11 12 2 19"></polygon></svg>`;
+}
+
 function patchMusicTime() {
   const key = state.musicDetail && musicKey(state.musicPath, state.musicDetail);
   const isCurrent = key && state.musicPlaying === key;
   const t = document.querySelector("[data-music-time]");
-  if (t) t.textContent = musicTimeText(isCurrent);
+  if (t) t.textContent = musicElapsedText(isCurrent);
+  const tot = document.querySelector("[data-music-total]");
+  if (tot && isCurrent && isFinite(musicAudio.duration)) tot.textContent = formatDuration(musicAudio.duration);
   const r = document.querySelector("[data-music-seek]");
-  if (r && isCurrent && musicAudio.duration) r.value = Math.round((musicAudio.currentTime / musicAudio.duration) * 1000);
+  if (r && isCurrent && musicAudio.duration) {
+    r.value = Math.round((musicAudio.currentTime / musicAudio.duration) * 1000);
+    r.style.setProperty("--lp-progress", `${r.value / 10}%`);
+  }
+}
+
+// Track title (or file name) of what's loaded in the player, for the top bar.
+function musicNowPlayingLabel() {
+  const key = state.musicPlaying;
+  if (!key) return "";
+  const info = state.musicInfo[key];
+  return (info && info.title) || key.split("/").pop().replace(/\.[^.]+$/, "");
 }
 
 function stopMusic() {
@@ -2497,7 +2789,8 @@ function stopMusic() {
 // directly rather than through setState).
 function wireMusicDropZone() {
   const zone = document.querySelector("[data-music-dropzone]");
-  if (!zone || state.device.status !== "connected") return;
+  const cloud = state.musicSource === "cloud";
+  if (!zone || (cloud ? !!musicCloudGateMessage() : state.device.status !== "connected")) return;
   const hint = zone.querySelector("[data-music-drop-hint]");
   const hasFiles = (e) => Array.from(e.dataTransfer.types || []).includes("Files");
   zone.addEventListener("dragover", (e) => {
@@ -2515,7 +2808,10 @@ function wireMusicDropZone() {
     const paths = Array.from(e.dataTransfer.files)
       .map((f) => window.api.getPathForFile(f))
       .filter(Boolean);
-    if (paths.length) musicUploadPaths(paths);
+    if (!paths.length) return;
+    if (cloud) {
+      if (!state.musicBusy && !state.musicCloudUpload) musicCloudUploadPaths(paths);
+    } else musicUploadPaths(paths);
   });
 }
 
@@ -2556,6 +2852,87 @@ function loadMusicInfo(name) {
     .musicInfo(rel, name)
     .then((info) => setState({ musicInfo: { ...state.musicInfo, [key]: info } }))
     .catch((err) => setState({ musicInfo: { ...state.musicInfo, [key]: { error: `Couldn't read this file: ${cleanIpcError(err)}` } } }));
+}
+
+async function refreshMusicCloud() {
+  if (musicCloudGateMessage()) return;
+  setState({ musicCloud: { ...state.musicCloud, loading: true, error: null } });
+  try {
+    const { tracks, capacity } = await window.api.musicCloudList();
+    // Drop the selection, and back out of a folder that no longer exists.
+    state.musicCloud = { tracks, capacity, loading: false, loaded: true, error: null };
+    const stillThere = state.musicCloudPath.length === 0 || musicCloudEntries().length > 0;
+    setState({ musicCloudSelected: {}, ...(stillThere ? {} : { musicCloudPath: [] }) });
+  } catch (err) {
+    setState({ musicCloud: { ...state.musicCloud, loading: false, loaded: true, error: cleanIpcError(err) } });
+  }
+}
+
+// Loads whichever side of the Music screen is showing.
+function refreshMusicSource() {
+  if (state.musicSource === "cloud") refreshMusicCloud();
+  else refreshMusic();
+}
+
+async function musicCloudUpload(folders) {
+  const paths = await window.api.musicPickFiles(folders);
+  if (paths.length) musicCloudUploadPaths(paths);
+}
+
+// Folds one streamed event from music_cli.py into the progress state.
+function onMusicCloudEvent(ev) {
+  const u = state.musicCloudUpload;
+  if (!u || u.phase !== "upload") return;
+  if (ev.event === "plan") {
+    u.total = ev.total;
+    u.skipped = ev.skipped.length;
+    u.message = ev.total ? "" : "Nothing new to upload";
+  } else if (ev.event === "start") u.pct[ev.name] = 0;
+  else if (ev.event === "convert") u.converting = ev.name;
+  else if (ev.event === "progress") u.pct[ev.name] = ev.pct;
+  else if (ev.event === "result") {
+    u.pct[ev.name] = 100;
+    u.finished++;
+    if (!ev.success) u.failed.push({ name: ev.name, error: ev.error });
+  }
+  render();
+}
+
+async function musicCloudUploadPaths(paths) {
+  setState({ musicCloudUpload: { phase: "upload", total: 0, pct: {}, finished: 0, skipped: 0, failed: [], processing: 0, message: "Preparing…" } });
+  let summary = null;
+  try {
+    summary = await window.api.musicCloudUpload(paths);
+  } catch (err) {
+    showToast(cleanIpcError(err));
+  }
+  const u = state.musicCloudUpload;
+  const failed = u ? u.failed : [];
+
+  // Uploaded tracks only show up in the list once Light's servers have
+  // processed them, which can lag the upload itself. Keep checking until
+  // they're through (or ~10 minutes), refreshing the list as we go.
+  if (summary && (summary.uploaded == null || summary.uploaded > 0)) {
+    u.phase = "processing";
+    for (let i = 0; i < 150; i++) {
+      await new Promise((r) => setTimeout(r, i === 0 ? 1500 : 4000));
+      const st = await window.api.musicCloudStatus();
+      if (!st || !st.processing) break;
+      u.processing = st.processing;
+      await refreshMusicCloud();
+    }
+  }
+  setState({ musicCloudUpload: null });
+  await refreshMusicCloud();
+
+  if (summary) {
+    const parts = [];
+    if (summary.uploaded != null) parts.push(`Uploaded ${summary.uploaded} track${summary.uploaded === 1 ? "" : "s"}`);
+    else parts.push("Upload finished");
+    if (summary.skipped) parts.push(`${summary.skipped} already in your Light Account`);
+    if (failed.length) parts.push(`${failed.length} failed${failed[0].error ? ` (${failed[0].name}: ${failed[0].error})` : ""}`);
+    showToast(parts.join(" · "));
+  }
 }
 
 async function musicUploadPaths(paths) {
@@ -2618,9 +2995,93 @@ async function musicDownload(names) {
 }
 
 const musicActions = {
+  onboardingToggleAgree() {
+    setState({ onboardingAgreed: !state.onboardingAgreed });
+  },
+  onboardingNext() {
+    if (state.onboardingStep === 2 && !state.onboardingAgreed) return;
+    setState({ onboardingStep: Math.min(3, state.onboardingStep + 1) });
+  },
+  onboardingBack() {
+    setState({ onboardingStep: Math.max(1, state.onboardingStep - 1) });
+  },
+  async onboardingFinish() {
+    await window.api.onboardingComplete();
+    setState({ onboardingDone: true });
+  },
+  openSetupHelp() {
+    setState({ setupHelpOpen: true });
+  },
+  closeSetupHelp() {
+    setState({ setupHelpOpen: false });
+  },
   openMusic() {
     setState({ section: "music", lightbox: null });
-    refreshMusic();
+    refreshMusicSource();
+  },
+  async musicChooseDefault(ds) {
+    const musicDefault = await window.api.musicSetDefault(ds.value);
+    setState({ musicDefault, musicSource: musicDefault });
+    refreshMusicSource();
+  },
+  musicSetSource(ds) {
+    if (ds.value === state.musicSource) return;
+    setState({ musicSource: ds.value });
+    refreshMusicSource();
+  },
+  musicCloudRefresh() {
+    refreshMusicCloud();
+  },
+  musicCloudUploadFiles() {
+    musicCloudUpload(false);
+  },
+  musicCloudUploadFolders() {
+    musicCloudUpload(true);
+  },
+  musicCloudOpen(ds) {
+    if (state.musicCloudPath.length >= 2) return;
+    setState({ musicCloudPath: [...state.musicCloudPath, ds.name], musicCloudSelected: {} });
+  },
+  musicCloudGo(ds) {
+    setState({ musicCloudPath: state.musicCloudPath.slice(0, Number(ds.depth)), musicCloudSelected: {} });
+  },
+  musicCloudToggleSelect(ds, e) {
+    if (e) e.stopPropagation();
+    setState({ musicCloudSelected: { ...state.musicCloudSelected, [ds.key]: !state.musicCloudSelected[ds.key] } });
+  },
+  musicCloudToggleSelectAll() {
+    const entries = musicCloudEntries();
+    const all = entries.length > 0 && musicCloudSelectedKeys().length === entries.length;
+    const musicCloudSelected = {};
+    if (!all) for (const e of entries) musicCloudSelected[e.key] = true;
+    setState({ musicCloudSelected });
+  },
+  musicCloudClearSelection() {
+    setState({ musicCloudSelected: {} });
+  },
+  musicCloudDeleteSelected() {
+    const chosen = new Set(musicCloudSelectedKeys());
+    const picked = musicCloudEntries().filter((e) => chosen.has(e.key));
+    const ids = [...new Set(picked.flatMap((e) => e.tracks.map((t) => t.id)))];
+    if (!ids.length) return;
+    const hasFolder = picked.some((e) => e.type === "dir");
+    const what = picked.length === 1 ? `"${picked[0].name}"` : `${picked.length} items`;
+    openConfirm({
+      message: `Delete ${what} from your Light Account${hasFolder ? `, including ${ids.length} track${ids.length === 1 ? "" : "s"}` : ""}? This can't be undone.`,
+      confirmLabel: "Delete",
+      danger: true,
+      run: async () => {
+        setState({ musicBusy: "Deleting…" });
+        try {
+          await window.api.musicCloudDelete(ids);
+          showToast(`Deleted ${what}`);
+        } catch (err) {
+          showToast(cleanIpcError(err));
+        }
+        setState({ musicBusy: null, musicCloudSelected: {} });
+        refreshMusicCloud();
+      },
+    });
   },
   musicGo(ds) {
     setState({ musicPath: ds.path || "", musicSelected: {}, musicDetail: null, musicNewFolder: null, musicRenaming: null, musicError: null });
@@ -2635,6 +3096,18 @@ const musicActions = {
     if (e.type === "dir") return musicActions.musicGo({ path: musicKey(state.musicPath, e.name) });
     setState({ musicDetail: e.name });
     loadMusicInfo(e.name);
+  },
+  // Top-bar "now playing" button: jump to the folder holding the playing
+  // track and open its detail/player panel.
+  musicShowNowPlaying() {
+    const key = state.musicPlaying;
+    if (!key) return;
+    const i = key.lastIndexOf("/");
+    const folder = i < 0 ? "" : key.slice(0, i);
+    const name = key.slice(i + 1);
+    setState({ section: "music", lightbox: null, musicPath: folder, musicSelected: {}, musicDetail: name, musicNewFolder: null, musicRenaming: null, musicError: null });
+    refreshMusic(folder);
+    loadMusicInfo(name);
   },
   musicCloseDetail() {
     setState({ musicDetail: null });
@@ -2718,6 +3191,10 @@ const musicActions = {
   },
   musicDownloadOne(ds) {
     musicDownload([ds.name]);
+  },
+  musicSkip(ds) {
+    if (!musicAudio.duration) return;
+    musicAudio.currentTime = Math.max(0, Math.min(musicAudio.duration, musicAudio.currentTime + Number(ds.delta)));
   },
   musicTogglePlay() {
     const name = state.musicDetail;
@@ -3306,6 +3783,115 @@ function renderDropModal() {
   </div>`;
 }
 
+function renderBareTitleBar() {
+  const maximizeGlyph = state.windowMaximized ? "❐" : "▢";
+  return `
+  <div data-titlebar style="height:48px;flex-shrink:0;display:flex;align-items:center;-webkit-app-region:drag">
+    <div style="flex:1"></div>
+    <div style="display:flex;height:100%">
+      <button data-action="winMinimize" title="Minimize" class="winbtn">&#8722;</button>
+      <button data-action="winMaximize" title="${state.windowMaximized ? "Restore" : "Maximize"}" class="winbtn" style="font-size:11px">${maximizeGlyph}</button>
+      <button data-action="winClose" title="Close" class="winbtn close">&#10005;</button>
+    </div>
+  </div>`;
+}
+
+function helpIcon(size = 15) {
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><circle cx="12" cy="12" r="10"></circle><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 2.5-3 4"></path><line x1="12" y1="17.5" x2="12" y2="17.6"></line></svg>`;
+}
+
+// The phone-side setup steps, shown in onboarding and again in the help popup.
+function setupStepsHtml() {
+  const steps = [
+    "Open the Phone tool and call <b>*7412369#</b>",
+    "Go to <b>Settings</b>, scroll down and click on <b>Debug</b>",
+    "Find the <b>Android Dev Mode</b> toggle and enable it",
+    "Connect your Light Phone 3 via USB to your PC/Mac",
+  ];
+  return `<div style="display:flex;flex-direction:column;gap:14px">${steps
+    .map(
+      (t, i) => `<div style="display:flex;gap:14px;align-items:flex-start">
+        <div style="width:26px;height:26px;border-radius:50%;border:1px solid rgba(255,255,255,0.35);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;color:#fff;flex-shrink:0">${i + 1}</div>
+        <div style="font-size:15px;color:rgba(255,255,255,0.85);line-height:1.5;padding-top:2px">${t}</div>
+      </div>`
+    )
+    .join("")}</div>`;
+}
+
+function renderSetupHelpModal() {
+  if (!state.setupHelpOpen) return "";
+  return `
+  <div style="position:absolute;inset:0;background:rgba(0,0,0,0.6);display:flex;align-items:center;justify-content:center;z-index:45">
+    <div style="width:440px;background:#0a0a0a;border-radius:18px;padding:28px;box-shadow:0 30px 80px rgba(0,0,0,0.6)">
+      <div style="font-size:20px;font-weight:600;color:#fff;margin-bottom:6px">Set up your Light Phone 3</div>
+      <div style="font-size:13px;color:rgba(255,255,255,0.45);margin-bottom:22px">Follow these steps to let Light Phone Manager talk to your phone.</div>
+      ${setupStepsHtml()}
+      <div style="display:flex;justify-content:flex-end;margin-top:26px">
+        <button data-action="closeSetupHelp" style="background:#fff;color:#000;border:none;border-radius:7px;padding:8px 20px;font-size:13px;font-weight:600;cursor:pointer">Got it</button>
+      </div>
+    </div>
+  </div>`;
+}
+
+// First-run flow every user has to go through once: risks (must be
+// accepted), features, then phone setup.
+function renderOnboarding() {
+  if (state.onboardingDone !== false) return "";
+  const step = state.onboardingStep;
+  let title;
+  let body;
+  if (step === 2) {
+    title = "Before you begin";
+    body = `
+      <div style="font-size:15px;color:rgba(255,255,255,0.8);line-height:1.65;display:flex;flex-direction:column;gap:14px">
+        <p style="margin:0">Light Phone Manager lets you make changes to your Light Phone 3 that <b style="color:#fff">are not supported by the manufacturer</b> and <b style="color:#fff">may void your warranty</b>.</p>
+        <p style="margin:0">This includes enabling developer mode (Android Dev Mode) and installing or sideloading third-party applications. These can cause apps or the phone to misbehave, lose data, or stop working properly, and you use them at your own risk.</p>
+        <p style="margin:0">Light Phone Manager and its developers, including the developers of any other libraries it uses, <b style="color:#fff">provide no guarantees or warranties</b> and are <b style="color:#fff">not responsible for any issues</b> that may arise from using this software.</p>
+      </div>
+      <div data-action="onboardingToggleAgree" style="display:flex;align-items:center;gap:12px;margin-top:26px;cursor:pointer;padding:14px 16px;border:1px solid rgba(255,255,255,0.2);border-radius:10px">
+        ${checkbox(state.onboardingAgreed, "")}
+        <div style="font-size:14px;color:#fff;font-weight:600">I understand the risks and agree to the above</div>
+      </div>`;
+  } else if (step === 1) {
+    title = "Light Phone Manager lets you...";
+    const features = [
+      "Install applications from the Awesome Light marketplace or sideload an APK from another source",
+      "Automatically back up photos and videos to your computer over USB",
+      "Manage Music, Podcasts, Ringtones and other media",
+      "Manage Notes",
+      "Manage Contacts",
+      "View and control your Light Phone screen from your PC",
+      "…and more!",
+    ];
+    body = `<div style="display:flex;flex-direction:column;gap:14px">${features
+      .map((f) => `<div style="display:flex;gap:14px;align-items:flex-start"><div style="width:6px;height:6px;border-radius:50%;background:#fff;margin-top:9px;flex-shrink:0"></div><div style="font-size:16px;color:rgba(255,255,255,0.85);line-height:1.5">${f}</div></div>`)
+      .join("")}</div>`;
+  } else {
+    title = "Set up your phone";
+    body = setupStepsHtml();
+  }
+  const last = step === 3;
+  const canNext = step !== 2 || state.onboardingAgreed;
+  const btn = (action, label, primary, disabled) =>
+    `<button ${disabled ? "disabled" : `data-action="${action}"`} style="background:${primary ? (disabled ? "rgba(255,255,255,0.2)" : "#fff") : "transparent"};color:${primary ? (disabled ? "rgba(255,255,255,0.4)" : "#000") : "rgba(255,255,255,0.6)"};border:${primary ? "none" : "1px solid rgba(255,255,255,0.25)"};border-radius:8px;padding:10px 24px;font-size:14px;font-weight:600;font-family:inherit;cursor:${disabled ? "default" : "pointer"}">${label}</button>`;
+  const dots = [1, 2, 3].map((n) => `<div style="width:8px;height:8px;border-radius:50%;background:${n === step ? "#fff" : "rgba(255,255,255,0.25)"}"></div>`).join("");
+  return `
+  <div style="position:absolute;inset:0;background:#000;z-index:60;display:flex;align-items:center;justify-content:center;padding:24px;overflow-y:auto">
+    <div style="width:600px;max-width:100%">
+      <div style="font-size:12px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:rgba(255,255,255,0.35);margin-bottom:10px">Step ${step} of 3</div>
+      <div style="font-size:32px;font-weight:500;color:#fff;letter-spacing:-0.01em;margin-bottom:26px">${title}</div>
+      ${body}
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-top:34px">
+        <div style="display:flex;gap:8px">${dots}</div>
+        <div style="display:flex;gap:10px">
+          ${step > 1 ? btn("onboardingBack", "Back", false, false) : ""}
+          ${last ? btn("onboardingFinish", "Finish", true, false) : btn("onboardingNext", "Continue", true, !canNext)}
+        </div>
+      </div>
+    </div>
+  </div>`;
+}
+
 function renderConfirmModal() {
   const c = state.confirmDialog;
   if (!c) return "";
@@ -3376,12 +3962,15 @@ const scrollPositions = {};
 
 function render() {
   const app = document.getElementById("app");
-  // Nothing outside the Music screen controls its player, so leaving it stops it.
-  if (state.section !== "music" && state.musicPlaying) stopMusic();
   app.querySelectorAll("[data-scroll-key]").forEach((el) => {
     scrollPositions[el.getAttribute("data-scroll-key")] = el.scrollTop;
   });
-  app.innerHTML = `
+  // Until we know the user has finished onboarding, draw nothing but the
+  // window chrome (and the onboarding itself) so the app UI never flashes.
+  const gated = state.onboardingDone !== true;
+  app.innerHTML = gated
+    ? `${renderBareTitleBar()}<div style="flex:1;display:flex;min-height:0;position:relative">${renderOnboarding()}</div>`
+    : `
     ${renderTopBar()}
     <div style="flex:1;display:flex;min-height:0;position:relative">
       ${renderSidebar()}
@@ -3417,6 +4006,7 @@ function render() {
       ${renderNoteContextMenu()}
       ${renderAppLogsModal()}
       ${renderLightbox()}
+      ${renderSetupHelpModal()}
       ${renderToast()}
     </div>
   `;
@@ -4663,6 +5253,7 @@ document.addEventListener("contextmenu", (e) => {
 document.addEventListener("input", (e) => {
   if (e.target.dataset && "musicSeek" in e.target.dataset) {
     if (musicAudio.duration) musicAudio.currentTime = (e.target.value / 1000) * musicAudio.duration;
+    e.target.style.setProperty("--lp-progress", `${e.target.value / 10}%`);
     return;
   }
   const bind = e.target.dataset && e.target.dataset.bind;
@@ -4808,6 +5399,8 @@ window.api.onMediaChanged(({ key, items }) => {
 });
 
 // Copy progress arrives per file; patch the status line in place.
+window.api.onMusicCloudProgress(onMusicCloudEvent);
+
 window.api.onMusicProgress((progress) => {
   const startedOrEnded = !state.musicProgress !== !progress;
   state.musicProgress = progress;
@@ -4866,9 +5459,15 @@ document.addEventListener("dblclick", (e) => {
 
 /* ---------- boot ---------- */
 
+// Ask about onboarding first, on its own, so the very first thing drawn is
+// either the onboarding or the app — not the app and then a switch.
+window.api.onboardingGet().then((onboardingDone) => {
+  if (state.onboardingDone === null) setState({ onboardingDone });
+});
+
 (async function boot() {
   const mediaKeys = ["photos", "screenshots", "zero", "videos"];
-  const [device, repos, windowMaximized, mediaSettings, osSettings, light, podcastSearchAvailable, updateSettings, ...mediaLists] = await Promise.all([
+  const [device, repos, windowMaximized, mediaSettings, osSettings, light, podcastSearchAvailable, updateSettings, musicDefault, onboardingDone, ...mediaLists] = await Promise.all([
     window.api.deviceGet(),
     window.api.reposList(),
     window.api.windowIsMaximized(),
@@ -4877,6 +5476,8 @@ document.addEventListener("dblclick", (e) => {
     window.api.lightStatus(),
     window.api.podcastsSearchAvailable(),
     window.api.updateGetSettings(),
+    window.api.musicGetDefault(),
+    window.api.onboardingGet(),
     ...mediaKeys.map((k) => window.api.mediaList(k)),
   ]);
   const media = {};
@@ -4891,6 +5492,9 @@ document.addEventListener("dblclick", (e) => {
     mediaTypes: mediaSettings.types,
     media,
     light,
+    onboardingDone,
+    musicDefault,
+    musicSource: musicDefault || "local",
     podcastSearchAvailable,
     currentVersion: updateSettings.currentVersion,
     autoUpdateEnabled: updateSettings.enabled,

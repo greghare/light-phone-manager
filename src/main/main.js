@@ -549,9 +549,12 @@ function createWindow() {
   // Cmd+Shift+A on macOS. Caught here rather than in the renderer so it
   // works wherever focus is in the main window.
   mainWindow.webContents.on("before-input-event", (event, input) => {
-    if (input.type !== "keyDown" || !input.shift || input.alt) return;
+    if (input.type !== "keyDown" || input.alt) return;
     const mod = process.platform === "darwin" ? input.meta && !input.control : input.control && !input.meta;
-    if (mod && input.key.toLowerCase() === "a") {
+    if (!mod) return;
+    // Ctrl/Cmd+Shift+A, or Ctrl/Cmd+Backquote as a fallback for systems where
+    // another app has grabbed Ctrl+Shift+A globally.
+    if ((input.shift && input.code === "KeyA") || (!input.shift && input.code === "Backquote")) {
       event.preventDefault();
       adbTerminal.open();
     }
@@ -1314,6 +1317,40 @@ function registerIpc() {
   ipcMain.handle("music:list", async (_evt, rel) => {
     const serial = requireConnectedDevice();
     return musicLib.listFolder(serial, rel || "");
+  });
+
+  // ---- music in the Light Account (via the Light CLI) ----
+  // First-run onboarding: every user has to see and accept it once.
+  ipcMain.handle("onboarding:get", () => !!store.getSettings().onboardingDone);
+  ipcMain.handle("onboarding:complete", () => {
+    store.setSettings({ onboardingDone: true });
+    return true;
+  });
+
+  ipcMain.handle("music:getDefault", () => store.getSettings().musicDefault || null);
+
+  ipcMain.handle("music:setDefault", (_evt, value) => {
+    const musicDefault = value === "cloud" || value === "local" ? value : null;
+    store.setSettings({ musicDefault });
+    return musicDefault;
+  });
+
+  ipcMain.handle("musicCloud:list", async () => {
+    const selector = lightDeviceSelector();
+    const [tracks, capacity] = await Promise.all([lightLib.musicList(selector), lightLib.musicCapacity(selector).catch(() => null)]);
+    return { tracks, capacity };
+  });
+
+  ipcMain.handle("musicCloud:upload", async (_evt, paths) => {
+    const selector = lightDeviceSelector();
+    return lightLib.musicUpload(paths, selector, (ev) => send("music:cloudProgress", ev));
+  });
+
+  ipcMain.handle("musicCloud:status", async () => lightLib.musicStatus(lightDeviceSelector()).catch(() => null));
+
+  ipcMain.handle("musicCloud:delete", async (_evt, ids) => {
+    const selector = lightDeviceSelector();
+    await lightLib.musicDelete(ids, selector);
   });
 
   ipcMain.handle("music:pickFiles", async (_evt, { folders } = {}) => {

@@ -1,6 +1,6 @@
 "use strict";
 
-// Hidden "ADB terminal" — an advanced-user window (opened with Ctrl+Shift+A,
+// Hidden "ADB terminal" — an advanced-user window (opened with Ctrl+Shift+A or Ctrl+`,
 // Cmd+Shift+A on macOS) for running arbitrary adb commands against the
 // connected Light Phone. It's its own BrowserWindow with its own page
 // (renderer/terminal.html) rather than a modal in the main window, because

@@ -408,7 +408,12 @@ async function getTrackInfo(serial, rel, name, cacheDir) {
     track: pick("track", "tracknumber"),
     disc: pick("disc", "discnumber"),
     composer: pick("composer"),
-    comment: pick("comment", "description"),
+    // iTunes stores Sound Check (iTunNORM) volume data as a hex blob in a
+    // comment frame; it's not a human comment, so drop it.
+    comment: (() => {
+      const c = pick("comment", "description");
+      return c && /^(?:[0-9a-f]{8}\s*){4,}$/i.test(c) ? null : c;
+    })(),
     durationSec: info.durationSec || null,
     bitrateKbps: info.bitrateKbps || null,
     codec: info.codec || null,

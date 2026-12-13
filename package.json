@@ -58,6 +58,10 @@
                 "to": "light-cli/notes_cli.py"
             },
             {
+                "from": "resources/light-cli/music_cli.py",
+                "to": "light-cli/music_cli.py"
+            },
+            {
                 "from": "resources/README-scrcpy.txt",
                 "to": "scrcpy/README.txt"
             },

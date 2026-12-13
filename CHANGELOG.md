@@ -26,7 +26,7 @@ Changes since 1.2.0.
 >
 > Only use it if you're an experienced Android/ADB user and know exactly what every command you run will do. If you're not sure, don't use it.
 
-A hidden terminal window for running your own ADB commands on the connected Light Phone. Open it with **Ctrl+Shift+A** (**Cmd+Shift+A** on macOS). Before it can be used, you must read a warning and confirm that you understand the risks; this happens every time it's opened.
+A hidden terminal window for running your own ADB commands on the connected Light Phone. Open it with **Ctrl+Shift+A** or **Ctrl+`** (**Cmd+Shift+A** / **Cmd+`** on macOS). Before it can be used, you must read a warning and confirm that you understand the risks; this happens every time it's opened.
 
 - Commands always run on the connected Light Phone. Type them without the leading `adb` or a `-s` device flag.
 - Type `shell` for an interactive shell on the phone. Type `exit` or press Ctrl+D to leave it.

@@ -36,7 +36,8 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const crypto = require("crypto");
-const { resolveLightCommand, NOTES_SCRIPT } = require("./lightPath");
+const { spawn } = require("child_process");
+const { resolveLightCommand, NOTES_SCRIPT, MUSIC_SCRIPT } = require("./lightPath");
 
 // `stdin`, when given, is written to the child and the pipe closed right
 // away, for a command that asks for confirmation on stdin and has no flag to
@@ -440,6 +441,87 @@ async function contactsExport(filePath, selector) {
   return { savedTo: (data && data.saved_to) || filePath, contactCount: (data && data.contact_count) || 0 };
 }
 
+// Music in the Light Account (the "LightOS" side of the Music screen). The
+// CLI can list, upload and delete tracks, but has no download command, so
+// those are the only operations the app offers for cloud music. Tracks are
+// identified by `audio_id`; a track that sits in several playlists is listed
+// once per playlist item, so duplicates by audio_id are collapsed.
+function mapTrack(t) {
+  return { id: t.audio_id || "", title: t.title || "", artist: t.artist || "", album: t.album || "", filename: t.filename || "" };
+}
+
+async function musicList(selector) {
+  const data = await runJson([...deviceArgs(selector), "music", "list"]);
+  const seen = new Set();
+  return data
+    .map(mapTrack)
+    .filter((t) => t.id && !seen.has(t.id) && seen.add(t.id))
+    .sort((a, b) => (a.artist || "").localeCompare(b.artist || "", undefined, { sensitivity: "base" }) || (a.album || "").localeCompare(b.album || "", undefined, { sensitivity: "base" }) || a.title.localeCompare(b.title, undefined, { sensitivity: "base" }));
+}
+
+async function musicCapacity(selector) {
+  const data = await runJsonResult(run([...deviceArgs(selector), "music", "capacity", "--json"]));
+  return data ? { total: data.total_capacity || 0, used: data.used_capacity || 0, remaining: data.remaining_capacity || 0 } : null;
+}
+
+// Files and/or folders; folders are walked recursively. Uploading can take a
+// long time (conversion + transfer), hence the generous timeout.
+// Streams progress events (see music_cli.py for their shape) to `onEvent`
+// and resolves with the final "done" event. Falls back to the plain CLI
+// (no progress) when the bundled helper isn't available, e.g. with an
+// LTM_LIGHT_PATH override.
+async function musicUpload(paths, selector, onEvent = () => {}) {
+  const resolved = resolveLightCommand(MUSIC_SCRIPT);
+  if (!resolved) {
+    await run([...deviceArgs(selector), "music", "upload", ...paths, "--recursive", "--yes"], { timeout: 60 * 60 * 1000 });
+    return { event: "done", uploaded: null, failed: 0, skipped: 0 };
+  }
+  return new Promise((resolve, reject) => {
+    const child = spawn(resolved.command, [...resolved.args, ...deviceArgs(selector), "upload", ...paths], {
+      env: { ...process.env, NO_COLOR: "1", PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1", PYTHONDONTWRITEBYTECODE: "1" },
+      windowsHide: true,
+    });
+    let buf = "";
+    let done = null;
+    let failure = null;
+    let stderr = "";
+    const handleLine = (line) => {
+      const ev = tryParseJson(line.trim());
+      if (!ev || !ev.event) return;
+      if (ev.event === "done") done = ev;
+      else if (ev.event === "error") failure = ev.error;
+      onEvent(ev);
+    };
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      buf += chunk;
+      let i;
+      while ((i = buf.indexOf("\n")) >= 0) {
+        handleLine(buf.slice(0, i));
+        buf = buf.slice(i + 1);
+      }
+    });
+    child.stderr.on("data", (d) => (stderr += d));
+    child.on("error", reject);
+    child.on("close", (code) => {
+      if (buf.trim()) handleLine(buf);
+      if (done) return resolve(done);
+      reject(new Error(failure || stderr.trim() || `The upload stopped unexpectedly (exit ${code}).`));
+    });
+  });
+}
+
+// { processing, failed, total, used, remaining } — "processing" is how many
+// uploaded tracks Light's servers haven't finished with yet; those don't
+// appear in the track list until they're done.
+async function musicStatus(selector) {
+  return runJsonResult(run([...deviceArgs(selector), "status"], { script: MUSIC_SCRIPT }));
+}
+
+async function musicDelete(audioIds, selector) {
+  await run([...deviceArgs(selector), "music", "delete", "--id", audioIds.join(","), "--yes"], { timeout: 120000 });
+}
+
 // Light OS "tools" here means the phone's own built-in apps (Alarm,
 // Calculator, Podcasts, etc.) that can be individually added to or removed
 // from a device — distinct from this app's own "Repos"/"Installed" (which
@@ -485,6 +567,11 @@ module.exports = {
   contactsDelete,
   contactsImport,
   contactsExport,
+  musicList,
+  musicCapacity,
+  musicUpload,
+  musicStatus,
+  musicDelete,
   toolsList,
   toolsInstall,
   toolsUninstall,
