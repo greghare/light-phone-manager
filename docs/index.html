@@ -1,0 +1,595 @@
+<!DOCTYPE html>
+<html lang="en" class="no-js" data-base="../">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Documentation — Light Phone Manager</title>
+  <meta name="description" content="How to set up your Light Phone 3 and use every part of Light Phone Manager: tools, media backup, music, notes, contacts, screen mirroring and more.">
+  <meta name="theme-color" content="#000000">
+  <link rel="canonical" href="https://greghare.github.io/light-phone-manager/docs/">
+  <link rel="icon" type="image/png" href="../assets/img/favicon.png">
+  <link rel="apple-touch-icon" href="../assets/img/icon-180.png">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Light Phone Manager — Documentation">
+  <meta property="og:description" content="Setup instructions and a guide to every feature of Light Phone Manager.">
+  <meta property="og:image" content="https://greghare.github.io/light-phone-manager/assets/img/og.png">
+  <link rel="preload" href="../assets/fonts/inter-latin-500-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="../assets/fonts/inter-latin-600-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="../assets/css/site.css">
+  <script>document.documentElement.className = document.documentElement.className.replace("no-js", "js no-js");</script>
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+
+  <nav class="nav" aria-label="Main">
+    <div class="container nav-inner" style="max-width:1380px">
+      <a class="brand" href="../"><img src="../assets/img/icon-180.png" alt="" width="30" height="30">Light Phone Manager</a>
+      <button class="nav-toggle" aria-expanded="false" aria-controls="nav-links">Menu</button>
+      <div class="nav-links" id="nav-links">
+        <a href="../#features">Features</a>
+        <a href="../#setup">Setup</a>
+        <a href="./" aria-current="page">Documentation</a>
+        <a href="https://github.com/greghare/light-phone-manager" rel="noopener">GitHub</a>
+        <a class="btn btn-primary btn-sm" href="../#download">Download</a>
+      </div>
+    </div>
+  </nav>
+
+  <button class="menu-btn" aria-label="Open documentation menu"><svg class="ic" aria-hidden="true"><use href="../assets/img/icons.svg#i-menu"/></svg>Documentation menu</button>
+
+  <div class="docs-layout">
+    <!-- ═════════ Sidebar ═════════ -->
+    <aside class="sidebar" aria-label="Documentation">
+      <div class="side-search">
+        <svg class="ic" aria-hidden="true"><use href="../assets/img/icons.svg#i-search"/></svg>
+        <input type="search" placeholder="Search docs   ( / )" aria-label="Search the documentation" autocomplete="off">
+      </div>
+
+      <div class="side-group">
+        <h4>Getting started</h4>
+        <a href="#overview" data-kw="introduction about what is">Overview</a>
+        <a href="#requirements" data-kw="needs usb cable android">Requirements</a>
+        <a href="#install" data-kw="download windows mac linux nix appimage dmg exe gatekeeper">Installation</a>
+        <a href="#phone-setup" data-kw="developer mode debug 7412369 usb debugging adb authorize">Phone setup</a>
+        <a href="#first-launch" data-kw="warning warranty risks onboarding agree">Before you begin</a>
+        <a href="#device-status" data-kw="connected unauthorized reboot refresh header">Device status</a>
+      </div>
+
+      <div class="side-group">
+        <h4>Tools</h4>
+        <a href="#repos" data-kw="github track repo install update uninstall release apk">Repos &amp; updates</a>
+        <a href="#installed" data-kw="on device discovered sideloaded">Installed tools</a>
+        <a href="#marketplace" data-kw="awesome light store browse">Marketplace</a>
+        <a href="#install-apk" data-kw="sideload drag drop apk apkm xapk apks split bundle">Installing APK files</a>
+        <a href="#lightos" data-kw="light os official tools account">Light OS tools</a>
+        <a href="#deep-links" data-kw="lpm url protocol link add-repo install-repo add-podcast">lpm:// links</a>
+      </div>
+
+      <div class="side-group">
+        <h4>Media</h4>
+        <a href="#media-backup" data-kw="photos screenshots zero videos backup folder thumbnails">Photos &amp; backup</a>
+        <a href="#media-viewer" data-kw="lightbox details exif info video play">Viewer &amp; details</a>
+        <a href="#music" data-kw="songs albums cover art upload local account amp player now playing">Music</a>
+      </div>
+
+      <div class="side-group">
+        <h4>Light Account</h4>
+        <a href="#sign-in" data-kw="login password email cloud">Signing in</a>
+        <a href="#notes" data-kw="edit create delete audio">Notes</a>
+        <a href="#podcasts" data-kw="rss feed search apple follow">Podcasts</a>
+        <a href="#contacts" data-kw="vcf import export people phone book">Contacts</a>
+        <a href="#ringtones" data-kw="alerts sounds notification">Ringtones &amp; alerts</a>
+      </div>
+
+      <div class="side-group">
+        <h4>Phone control</h4>
+        <a href="#mirroring" data-kw="scrcpy screen view control mouse keyboard">Screen mirroring</a>
+        <a href="#launcher" data-kw="home default launcher">Default launcher</a>
+        <a href="#settings" data-kw="animations external tools chromium tabs about">Settings</a>
+        <a href="#adb-terminal" data-kw="shell command line experimental advanced ctrl shift a">ADB terminal <span class="pill">Beta</span></a>
+      </div>
+
+      <div class="side-group">
+        <h4>Reference</h4>
+        <a href="#updates" data-kw="auto update check skip version">App updates</a>
+        <a href="#troubleshooting" data-kw="problems not detected unauthorized fix help faq">Troubleshooting</a>
+        <a href="#credits" data-kw="licenses scrcpy light cli inter thanks">Credits &amp; licenses</a>
+      </div>
+
+      <p class="side-empty">No matching topics.</p>
+
+      <div class="side-foot">
+        <a href="https://github.com/greghare/light-phone-manager" rel="noopener"><svg class="ic" aria-hidden="true"><use href="../assets/img/icons.svg#i-github"/></svg>GitHub repository</a>
+        <a href="https://github.com/greghare/light-phone-manager/releases/latest" rel="noopener"><svg class="ic" aria-hidden="true"><use href="../assets/img/icons.svg#i-download"/></svg>Download latest</a>
+        <a href="https://greghare.me" rel="noopener"><svg class="ic" aria-hidden="true"><use href="../assets/img/icons.svg#i-arrow-up-right"/></svg>greghare.me</a>
+      </div>
+    </aside>
+
+    <!-- ═════════ Content ═════════ -->
+    <main class="doc" id="content">
+      <div class="doc-inner prose">
+
+        <div class="doc-hero">
+          <p class="eyebrow">Documentation</p>
+          <h1>Everything about Light Phone Manager.</h1>
+          <p class="lede">Set up your Light Phone 3 once, then use this guide to find your way around each part of the app.</p>
+          <div class="quick">
+            <a class="btn" href="#phone-setup"><svg class="ic" aria-hidden="true"><use href="../assets/img/icons.svg#i-plug"/></svg>Set up my phone</a>
+            <a class="btn" href="#install"><svg class="ic" aria-hidden="true"><use href="../assets/img/icons.svg#i-download"/></svg>Install the app</a>
+            <a class="btn" href="#troubleshooting"><svg class="ic" aria-hidden="true"><use href="../assets/img/icons.svg#i-info"/></svg>Troubleshooting</a>
+          </div>
+        </div>
+
+        <!-- ───────── Getting started ───────── -->
+        <section class="topic" id="overview">
+          <p class="group-label">Getting started</p>
+          <h2>Overview</h2>
+          <p><b>Light Phone Manager</b> is a free, open-source desktop app for the <a href="https://www.thelightphone.com/" rel="noopener">Light Phone 3</a>. It talks to your phone over USB and gives you a proper window onto the things that are fiddly or impossible to do on the phone itself: installing and updating tools, backing up photos, managing music, notes and contacts, and viewing the phone’s screen.</p>
+          <p>It works on <b>Windows, macOS and Linux</b>. Android’s <code>adb</code> tool is bundled in, so there’s no Android SDK to install and no command line to learn.</p>
+
+          <figure class="shot">
+            <img src="../assets/img/app-repos.webp" width="1440" height="900" loading="lazy" alt="The Light Phone Manager window showing tracked tools, with the sidebar on the left.">
+            <figcaption>The main window. The sidebar on the left is how you move between tools, media and your Light Account.</figcaption>
+          </figure>
+
+          <div class="cards">
+            <a class="card" href="#repos"><svg class="ic" aria-hidden="true"><use href="../assets/img/icons.svg#i-package"/></svg><h4>Tools</h4><p>Track GitHub repos, browse the Marketplace and install over USB.</p></a>
+            <a class="card" href="#media-backup"><svg class="ic" aria-hidden="true"><use href="../assets/img/icons.svg#i-camera"/></svg><h4>Media</h4><p>Automatic photo and video backup, plus a music manager.</p></a>
+            <a class="card" href="#sign-in"><svg class="ic" aria-hidden="true"><use href="../assets/img/icons.svg#i-cloud"/></svg><h4>Light Account</h4><p>Notes, podcasts, contacts and cloud music.</p></a>
+            <a class="card" href="#mirroring"><svg class="ic" aria-hidden="true"><use href="../assets/img/icons.svg#i-phone"/></svg><h4>Phone control</h4><p>Screen mirroring, launcher and LightOS settings.</p></a>
+          </div>
+          <figure class="media" data-optional><img src="../assets/media/overview.gif" alt="A short tour of Light Phone Manager" loading="lazy" onerror="lpmMissing(this)"><figcaption>A quick tour.</figcaption></figure>
+        </section>
+
+        <section class="topic" id="requirements">
+          <h2>Requirements</h2>
+          <ul>
+            <li>A <b>Light Phone 3</b> (any Android device also works for the tool-installing features).</li>
+            <li>A <b>USB cable that carries data</b> — some charge-only cables won’t be detected.</li>
+            <li><b>Developer mode</b> switched on, on the phone. See <a href="#phone-setup">Phone setup</a>.</li>
+            <li>A <b>Light Account</b> is only needed for Notes, Podcasts, Contacts, Light Account music and Light OS tools. Everything else works without one.</li>
+          </ul>
+          <div class="callout">
+            <svg class="ic" aria-hidden="true"><use href="../assets/img/icons.svg#i-info"/></svg>
+            <div class="body"><span class="t">One phone at a time</span><p>Light Phone Manager supports a single connected Android device. If you have several plugged in, unplug the extras.</p></div>
+          </div>
+        </section>
+
+        <section class="topic" id="install">
+          <h2>Installation</h2>
+          <p>Download the latest build for your computer from the <a href="../#download">download section</a> or the <a href="https://github.com/greghare/light-phone-manager/releases/latest" rel="noopener">GitHub Releases page</a>. GitHub is the one official place to get Light Phone Manager.</p>
+
+          <h3 id="install-windows">Windows</h3>
+          <p>Download the <code>.exe</code> installer and run it. You can choose where to install it. Upgrading over an older version works in place.</p>
+
+          <h3 id="install-macos">macOS</h3>
+          <p>Download the <code>.dmg</code> (choose <b>Apple Silicon</b> or <b>Intel</b> to match your Mac), open it, and drag <b>Light Phone Manager</b> into Applications.</p>
+          <p>The app is ad-hoc signed, not Developer ID signed or notarized, so macOS may block it the first time. If that happens, open <b>System Settings → Privacy &amp; Security</b> and choose <b>Open Anyway</b> — only if you trust the download. As an alternative for an app you trust, remove only its quarantine attribute from Terminal:</p>
+          <div class="codeblock">
+            <button class="copy" type="button">Copy</button>
+<pre>xattr -dr com.apple.quarantine "/Applications/Light Phone Manager.app"</pre>
+          </div>
+          <p>This doesn’t notarize the app or guarantee that every macOS warning goes away.</p>
+
+          <h3 id="install-linux">Linux</h3>
+          <p>Download the <code>.AppImage</code>, make it executable, then run it:</p>
+          <div class="codeblock">
+            <button class="copy" type="button">Copy</button>
+<pre>chmod +x light_phone_manager-*.AppImage
+./light_phone_manager-*.AppImage</pre>
+          </div>
+          <p>If a <code>.deb</code> is published for your architecture you can install it with <code>sudo dpkg -i &lt;file&gt;.deb</code> or your distro’s package installer.</p>
+
+          <h3 id="install-nix">NixOS</h3>
+          <p>A Nix flake is available, pinning the Light CLI and Light Phone Manager versions:</p>
+          <div class="codeblock">
+            <button class="copy" type="button">Copy</button>
+<pre>github:greghare/light-phone-manager/</pre>
+          </div>
+        </section>
+
+        <section class="topic" id="phone-setup">
+          <h2>Phone setup</h2>
+          <p>Before Light Phone Manager can talk to your Light Phone 3, you need to turn on developer mode on the phone. You only do this once.</p>
+
+          <ol class="stepper">
+            <li><b class="s">Open the Phone tool and call <code>*7412369#</code></b><span>Open the dialer on your Light Phone 3, type <code>*7412369#</code> and press call. This opens a hidden menu.</span></li>
+            <li><b class="s">Go to Settings, then Debug</b><span>In the menu that opens, choose <b>Settings</b>, scroll down and tap <b>Debug</b>.</span></li>
+            <li><b class="s">Enable Android Dev Mode</b><span>Find the <b>Android Dev Mode</b> toggle and switch it on.</span></li>
+            <li><b class="s">Connect your Light Phone 3 over USB</b><span>Plug it into your PC or Mac. When the phone shows an <b>“Allow USB debugging?”</b> prompt, accept it — tick “Always allow from this computer” to avoid being asked again.</span></li>
+          </ol>
+
+          <p>Once connected, the header at the top of Light Phone Manager turns green and shows your phone’s model, Android version and free storage.</p>
+
+          <figure class="media" data-optional><img src="../assets/media/phone-setup.gif" alt="Enabling developer mode on the Light Phone 3" loading="lazy" onerror="lpmMissing(this)"><figcaption>Enabling Android Dev Mode.</figcaption></figure>
+
+          <div class="callout warn">
+            <svg class="ic" aria-hidden="true"><use href="../assets/img/icons.svg#i-alert"/></svg>
+            <div class="body"><span class="t">Not detected, or “Unauthorized”?</span><p>Check the phone’s screen for the USB debugging prompt and accept it. Then try another cable or port. More help in <a href="#troubleshooting">Troubleshooting</a>.</p></div>
+          </div>
+
+          <p>You can see these same steps at any time inside the app: when no phone is connected, click the <b>?</b> help icon beside <b>“Not connected — plug in your Light Phone 3”</b> in the header.</p>
+        </section>
+
+        <section class="topic" id="first-launch">
+          <h2>Before you begin</h2>
+          <p>The first time you open Light Phone Manager, it walks you through three short screens before you see the app itself: a list of what it can do, an important warning, and the phone setup steps.</p>
+          <div class="callout danger">
+            <svg class="ic" aria-hidden="true"><use href="../assets/img/icons.svg#i-alert"/></svg>
+            <div class="body">
+              <span class="t">Use it at your own risk</span>
+              <p>Light Phone Manager lets you make changes to your Light Phone 3 that <b>are not supported by the manufacturer</b> and <b>may void your warranty</b>. This includes enabling developer mode and installing or sideloading third-party apps. These can cause apps or the phone to misbehave, lose data, or stop working properly.</p>
+              <p>Light Phone Manager and its developers — including the developers of any libraries it uses — <b>provide no guarantees or warranties</b> and are <b>not responsible for any issues</b> that may arise from using this software.</p>
+            </div>
+          </div>
+          <p>You must tick the box to confirm you understand before you can continue. You only see these screens once.</p>
+        </section>
+
+        <section class="topic" id="device-status">
+          <h2>Device status</h2>
+          <p>The bar at the top of the window always tells you what’s happening with your phone. It updates on its own — there’s no “connect” button.</p>
+          <figure class="shot">
+            <img src="../assets/img/crop-status.webp" width="1440" height="60" loading="lazy" alt="The top bar: a green dot, Light Phone 3, Connected via USB, Android 14, 83.9 GB free, and Update all, Reboot and Refresh buttons.">
+            <figcaption>Connected: model, connection type, Android version and free storage.</figcaption>
+          </figure>
+          <ul>
+            <li><b>Update all (n)</b> appears when installed tools have newer releases. One click updates them all.</li>
+            <li><b>Reboot</b> restarts the phone (it asks first).</li>
+            <li><b>Refresh</b> reloads the connected device’s information.</li>
+            <li>The <b>phone button</b> beside Reboot opens <a href="#mirroring">screen mirroring</a>.</li>
+          </ul>
+        </section>
+
+        <!-- ───────── Tools ───────── -->
+        <section class="topic" id="repos">
+          <p class="group-label">Tools</p>
+          <h2>Repos &amp; updates</h2>
+          <p>Many Light Phone tools are published as GitHub projects. Light Phone Manager can <b>track</b> them, install the latest release over USB, and tell you when a new version is out.</p>
+
+          <h3>Add a repo</h3>
+          <ol>
+            <li>Click <b>+ Add Repo</b> at the top of the sidebar.</li>
+            <li>Paste a GitHub address such as <code>github.com/author/tool</code>.</li>
+            <li>Light Phone Manager reads the project’s GitHub Releases and works out the app’s package name and version by looking inside the APK itself, so it can show you whether it’s installed.</li>
+          </ol>
+
+          <figure class="shot">
+            <img src="../assets/img/crop-detail.webp" width="960" height="470" loading="lazy" alt="The Repos list beside a tool's detail page showing installed version, latest release and package name.">
+            <figcaption>The Repos list (left) and a tool’s detail page (right).</figcaption>
+          </figure>
+
+          <h3>Install, update and uninstall</h3>
+          <ul>
+            <li>Select a tool and click <b>Install</b> or <b>Update</b>. The latest release’s APK is downloaded and installed over USB. <b>Show command output</b> reveals what’s happening under the hood.</li>
+            <li>Every release is listed on the tool’s page, so you can install an older version if you need to.</li>
+            <li><b>Update all</b> in the top bar updates every installed tool that has a newer release.</li>
+            <li><b>Uninstall from phone</b> asks for confirmation first, because it can’t be undone. <b>Stop tracking repo</b> only removes it from your list.</li>
+          </ul>
+          <figure class="media" data-optional><img src="../assets/media/install-tool.gif" alt="Installing a tool from a GitHub repo" loading="lazy" onerror="lpmMissing(this)"><figcaption>Adding a repo and installing it.</figcaption></figure>
+
+          <div class="callout">
+            <svg class="ic" aria-hidden="true"><use href="../assets/img/icons.svg#i-info"/></svg>
+            <div class="body"><span class="t">Which APK gets installed?</span><p>The first non-“debug” <code>.apk</code> attached to the release is used. If a project publishes several APKs per release with no clearer naming, the wrong one might be picked.</p></div>
+          </div>
+        </section>
+
+        <section class="topic" id="installed">
+          <h2>Installed tools</h2>
+          <p>The <b>Installed</b> view lists everything that’s on your phone, whether you installed it with Light Phone Manager or not. Tools that were already on the phone are discovered automatically and appear under <b>On Device</b>. Categories in the sidebar let you filter the list.</p>
+        </section>
+
+        <section class="topic" id="marketplace">
+          <h2>Marketplace</h2>
+          <p>The <b>Marketplace</b> lets you browse the Awesome Light collection of community tools and install them straight to your phone. Switch between a grid and a list, open a listing for its description, screenshots and releases, and install with one click. Descriptions are shown with proper headings, lists, links and code.</p>
+          <figure class="media" data-optional><img src="../assets/media/marketplace.gif" alt="Browsing the Marketplace" loading="lazy" onerror="lpmMissing(this)"><figcaption>Browsing the Marketplace.</figcaption></figure>
+        </section>
+
+        <section class="topic" id="install-apk">
+          <h2>Installing APK files</h2>
+          <p>Have an APK from somewhere other than GitHub? Drag the file <b>anywhere onto the window</b>, or click <b>Install APK file…</b> at the bottom of the sidebar.</p>
+          <ul>
+            <li>If the package matches a tool you’re tracking, it’s linked to that repo automatically.</li>
+            <li>Otherwise it’s added as a standalone <b>sideloaded</b> tool.</li>
+            <li>Confirm in the dialog, and it installs over USB.</li>
+          </ul>
+          <h3>Split-APK bundles</h3>
+          <p>Besides plain <code>.apk</code> files you can install <code>.apkm</code>, <code>.xapk</code> and <code>.apks</code> bundles. Only the parts that match your phone’s processor and screen are installed.</p>
+          <div class="callout">
+            <svg class="ic" aria-hidden="true"><use href="../assets/img/icons.svg#i-info"/></svg>
+            <div class="body"><span class="t">Reinstalling a sideloaded tool</span><p>The APK file isn’t kept after installing, so if you uninstall a sideloaded tool you’ll need to drag the file in again.</p></div>
+          </div>
+        </section>
+
+        <section class="topic" id="lightos">
+          <h2>Light OS tools</h2>
+          <p>The <b>Light OS</b> screen lists the tools available through your Light Account and shows which ones are on your phone. Select one to install it or remove it. You need to be <a href="#sign-in">signed in to your Light Account</a>.</p>
+        </section>
+
+        <section class="topic" id="deep-links">
+          <h2>lpm:// links</h2>
+          <p>Light Phone Manager registers itself as the handler for <code>lpm://</code> links. A web page, README or directory listing can link straight into an action; clicking it brings the app to the front and runs it.</p>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Link</th><th>What it does</th></tr></thead>
+              <tbody>
+                <tr><td><code>lpm://add-repo?url=&lt;github repo URL&gt;</code></td><td>Tracks the repo, same as <b>+ Add Repo</b>.</td></tr>
+                <tr><td><code>lpm://install-repo?url=&lt;github repo URL&gt;</code></td><td>Tracks the repo, then installs its latest release (needs a phone connected).</td></tr>
+                <tr><td><code>lpm://add-podcast?url=&lt;RSS feed URL&gt;</code></td><td>Follows the podcast on your Light Account.</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p>The <code>url</code> should be percent-encoded. If you’re a tool author, add a button to your README:</p>
+          <div class="codeblock">
+            <button class="copy" type="button">Copy</button>
+<pre>&lt;a href="lpm://install-repo?url=https%3A%2F%2Fgithub.com%2Fauthor%2Ftool"&gt;
+  Install with Light Phone Manager
+&lt;/a&gt;</pre>
+          </div>
+        </section>
+
+        <!-- ───────── Media ───────── -->
+        <section class="topic" id="media-backup">
+          <p class="group-label">Media</p>
+          <h2>Photos &amp; backup</h2>
+          <p>The <b>Media</b> section of the sidebar has four galleries: <b>Photos</b>, <b>Screenshots</b>, <b>Zero</b> (that tool’s saved images) and <b>Videos</b>. Choose a backup folder from any of them and Light Phone Manager works like a simple automatic backup.</p>
+
+          <figure class="shot">
+            <img src="../assets/img/crop-backup.webp" width="1073" height="100" loading="lazy" alt="The Photos gallery header showing the backup folder, Open Folder, Change and Back up now buttons.">
+            <figcaption>The backup bar: where it’s backing up to, plus <b>Open Folder</b>, <b>Change…</b> and <b>Back up now</b>.</figcaption>
+          </figure>
+
+          <h3>How the backup works</h3>
+          <ul>
+            <li>Every time the phone is connected, any file that isn’t already backed up is copied to your computer.</li>
+            <li><b>Nothing is ever deleted</b> and nothing is copied twice, so it’s safe to leave running.</li>
+            <li>Files are organised into matching subfolders — <code>Photos/</code>, <code>Screenshots/</code>, <code>Zero/</code>, <code>Videos/</code> — inside the one folder you picked.</li>
+            <li>Photos and videos appear in the gallery <b>as they’re copied</b>, with progress in the header (“Backing up photos… 120 of 528”).</li>
+            <li>Backed-up files <b>keep the date they were taken</b>, so they sort correctly in your file browser. This applies to new backups.</li>
+            <li>Each gallery shows your local, backed-up copies.</li>
+          </ul>
+
+          <figure class="shot">
+            <img src="../assets/img/crop-grid.webp" width="1073" height="460" loading="lazy" alt="A grid of photos from the Photos gallery.">
+            <figcaption>The Photos gallery.</figcaption>
+          </figure>
+          <figure class="media" data-optional><img src="../assets/media/backup-photos.gif" alt="Photos appearing in the gallery as they back up" loading="lazy" onerror="lpmMissing(this)"><figcaption>Photos appear as they’re backed up.</figcaption></figure>
+
+          <h3>Where the files come from</h3>
+          <p>Light Phone Manager reads these folders on the phone over the same USB connection used for everything else:</p>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Gallery</th><th>Folder on the phone</th></tr></thead>
+              <tbody>
+                <tr><td>Photos</td><td><code>/sdcard/Pictures/Light</code></td></tr>
+                <tr><td>Screenshots</td><td><code>/sdcard/Pictures/Screenshots</code></td></tr>
+                <tr><td>Zero</td><td><code>/sdcard/Pictures/Zero</code></td></tr>
+                <tr><td>Videos</td><td><code>/sdcard/Pictures/Movies</code></td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h3>Thumbnails</h3>
+          <p>Grids only load small cached thumbnails, never the full-resolution originals, so they stay fast. They’re built in the background and stored in a <code>.thumbnails</code> folder inside each gallery’s backup folder. After a big first backup a tile may be briefly empty while its thumbnail is made; it fills in on its own.</p>
+        </section>
+
+        <section class="topic" id="media-viewer">
+          <h2>Viewer &amp; details</h2>
+          <p>Click any photo to open it full-size, then use the previous/next controls to move between photos. Videos play right inside the app with the same previous/next controls, and their grid tile shows the first frame and length.</p>
+          <h3>Photo and video details</h3>
+          <p>Click the <b>ⓘ</b> button, or press <kbd>I</kbd>, while viewing a photo or video to see:</p>
+          <ul>
+            <li>when it was taken, its dimensions and file size;</li>
+            <li>the camera and its settings — aperture, shutter speed, ISO, focal length and flash;</li>
+            <li>the location, if one was recorded;</li>
+            <li>for videos, the length, frame rate and codecs.</li>
+          </ul>
+          <p><b>Show in Folder</b> opens the file’s location on your computer.</p>
+        </section>
+
+        <section class="topic" id="music">
+          <h2>Music</h2>
+          <p>The <b>Music</b> screen manages music in two places, and you choose your default the first time you open it. A switch at the top lets you flip between them at any time.</p>
+          <div class="cards">
+            <div class="card"><svg class="ic" aria-hidden="true"><use href="../assets/img/icons.svg#i-cloud"/></svg><h4>Light Account</h4><p>Music stored in the cloud with your Light Account.</p></div>
+            <div class="card"><svg class="ic" aria-hidden="true"><use href="../assets/img/icons.svg#i-phone"/></svg><h4>Local</h4><p>Music saved on the phone itself, in its Music folder.</p></div>
+          </div>
+          <figure class="media" data-optional><img src="../assets/media/music.gif" alt="Browsing and uploading music" loading="lazy" onerror="lpmMissing(this)"><figcaption>Browsing, playing and uploading music.</figcaption></figure>
+
+          <h3>Local (on the phone)</h3>
+          <ul>
+            <li>Shows what’s in the phone’s Music folder, <b>including subfolders</b> such as the one Amp keeps its music in.</li>
+            <li>Each track shows its title, artist, album, length and size. Open a track to see its <b>cover art</b> and full details (genre, year, track number, format, bitrate and more) and <b>play</b> it.</li>
+            <li>Copy music or whole <b>album folders</b> to the phone with the upload buttons, or by dragging them onto the list.</li>
+            <li>Create folders; rename, delete, or save files and folders back to your computer.</li>
+          </ul>
+
+          <h3>Light Account (in the cloud)</h3>
+          <ul>
+            <li>Your Light Account music is shown like a <b>file browser</b>, with breadcrumbs, just like the Local view, and a usage meter for your storage.</li>
+            <li>Upload files or folders (such as albums) with the buttons, or <b>drag and drop</b> them onto the window.</li>
+            <li>Uploads show live progress. Tracks that are already in your account are skipped, and a summary tells you what was added.</li>
+            <li>Newly-uploaded tracks can take a little while to be processed by Light’s servers before they appear in the list; the app keeps checking and tells you when they’re ready.</li>
+            <li>You need to be <a href="#sign-in">signed in</a>.</li>
+          </ul>
+
+          <h3>Now playing</h3>
+          <p>While a track is playing, a music icon appears at the top of the window. Click it to jump back to what’s playing, in the album it belongs to. The player has play/pause, skip, and a seek bar with elapsed and total time.</p>
+        </section>
+
+        <!-- ───────── Light Account ───────── -->
+        <section class="topic" id="sign-in">
+          <p class="group-label">Light Account</p>
+          <h2>Signing in</h2>
+          <p>Notes, Podcasts, Contacts, Light Account music and Light OS tools all live on your Light Account. To use them, open <b>Settings → Light Phone Manager</b> and sign in with your Light Account email and password.</p>
+          <ul>
+            <li>Your password is passed straight to the Light CLI to sign in and is <b>never stored</b> by Light Phone Manager.</li>
+            <li>Any screen that needs an account tells you so, with a link that takes you to the sign-in form.</li>
+            <li>You can sign out from the same place.</li>
+          </ul>
+          <p>Account features run through the <a href="https://github.com/garado/light" rel="noopener">Light CLI by garado</a>, an unofficial toolkit that’s bundled with the app.</p>
+        </section>
+
+        <section class="topic" id="notes">
+          <h2>Notes</h2>
+          <p>Browse, create, edit and delete the notes on your Light Account, synced the same way the official Light tools do. Edit on a full-size keyboard.</p>
+          <p>Audio notes are listed, but can’t yet be played or edited from Light Phone Manager.</p>
+          <figure class="media" data-optional><img src="../assets/media/notes.gif" alt="Editing a note" loading="lazy" onerror="lpmMissing(this)"><figcaption>Writing a note.</figcaption></figure>
+        </section>
+
+        <section class="topic" id="podcasts">
+          <h2>Podcasts</h2>
+          <p>Manage the podcasts you follow on your Light Account.</p>
+          <ul>
+            <li><b>Browse</b> the podcasts you follow.</li>
+            <li><b>Search</b> for new ones (using Apple’s Search API) and follow them with a click.</li>
+            <li><b>Add by RSS</b> — paste a feed URL to follow a podcast directly.</li>
+            <li><b>Remove</b> podcasts you no longer want (it asks first).</li>
+          </ul>
+        </section>
+
+        <section class="topic" id="contacts">
+          <h2>Contacts</h2>
+          <p>View, add, edit and delete the contacts on your Light Phone.</p>
+          <ul>
+            <li><b>Import</b> contacts from a <code>.vcf</code> file (the format used by most phones and address books).</li>
+            <li><b>Export</b> all your contacts to a <code>.vcf</code> file as a backup.</li>
+          </ul>
+        </section>
+
+        <section class="topic" id="ringtones">
+          <h2>Ringtones &amp; alerts</h2>
+          <p>See the ringtones and alert sounds on your connected phone and change them, with a preview player so you can hear each one first. The phone needs to be connected for this screen.</p>
+        </section>
+
+        <!-- ───────── Phone control ───────── -->
+        <section class="topic" id="mirroring">
+          <p class="group-label">Phone control</p>
+          <h2>Screen mirroring</h2>
+          <p>Click the <b>phone button</b> next to <b>Reboot</b> in the top bar to open a window showing your Light Phone’s screen. You can control it with your mouse and keyboard, in a window styled like the rest of the app.</p>
+          <figure class="media" data-optional><img src="../assets/media/mirroring.gif" alt="Controlling the Light Phone's screen from a computer" loading="lazy" onerror="lpmMissing(this)"><figcaption>Mirroring and controlling the phone.</figcaption></figure>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Do this</th><th>To do this</th></tr></thead>
+              <tbody>
+                <tr><td>Click</td><td>Tap</td></tr>
+                <tr><td>Click and drag</td><td>Swipe</td></tr>
+                <tr><td>Mouse wheel</td><td>Scroll</td></tr>
+                <tr><td>Type on your keyboard</td><td>Type on the phone (<kbd>Ctrl</kbd>+<kbd>V</kbd> / <kbd>⌘</kbd>+<kbd>V</kbd> pastes)</td></tr>
+                <tr><td>Right-click</td><td>Go back</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p>Buttons beside the screen give you <b>Back</b>, <b>Home</b>, <b>Recent apps</b>, <b>Volume up/down</b>, <b>Notifications</b> and <b>Power</b> (screen on/off). Hover over a button to see its keyboard shortcut.</p>
+          <p>The phone’s sound stays on the phone, so the volume buttons control its own speaker. Click the phone button again, or ✕, to close the window. Mirroring is powered by <a href="https://github.com/Genymobile/scrcpy" rel="noopener">scrcpy</a>.</p>
+        </section>
+
+        <section class="topic" id="launcher">
+          <h2>Default launcher</h2>
+          <p>See every home-screen app installed on your phone and choose which one is the default. The phone switches to it right away. You’ll find it under <b>Settings → Light Phone</b>.</p>
+        </section>
+
+        <section class="topic" id="settings">
+          <h2>Settings</h2>
+          <p>The Settings screen has three tabs.</p>
+          <h3>Light Phone</h3>
+          <p>The phone’s own settings, changed from your computer (the phone must be connected):</p>
+          <ul>
+            <li><b>OS Animations</b> — turn system animations on or off.</li>
+            <li><b>Show External Tools in LightOS</b> — lets you see sideloaded tools inside LightOS.</li>
+            <li><b>Hide Chromium Browser</b> — removes the Chromium browser from the app list. Its data isn’t lost; turn it off to bring it back.</li>
+            <li><b>Default launcher</b> — see <a href="#launcher">above</a>.</li>
+          </ul>
+          <p>Some changes only take effect after a reboot. When one does, a <b>Reboot</b> button appears right there.</p>
+          <h3>Light Phone Manager</h3>
+          <p>Your <a href="#sign-in">Light Account sign-in</a> and <a href="#updates">app updates</a>.</p>
+          <h3>About</h3>
+          <p>Version information and credits for the open-source projects Light Phone Manager is built on.</p>
+        </section>
+
+        <section class="topic" id="adb-terminal">
+          <h2>ADB terminal <span class="pill" style="font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--amber);border:1px solid rgba(245,166,35,.5);padding:2px 9px;border-radius:999px;vertical-align:middle;margin-left:8px">Experimental</span></h2>
+          <div class="callout danger">
+            <svg class="ic" aria-hidden="true"><use href="../assets/img/icons.svg#i-alert"/></svg>
+            <div class="body">
+              <span class="t">Advanced users only — use with extreme caution</span>
+              <p>This feature has only been minimally tested. The ADB terminal sends commands <b>directly to your Light Phone</b> with no safety checks and no undo. The wrong command can delete your data, break apps or system settings, or <b>permanently brick your phone</b>. Light Phone Manager can’t reverse anything done in the terminal.</p>
+              <p>Only use it if you’re an experienced Android/ADB user and know exactly what every command you run will do. If you’re not sure, don’t use it.</p>
+            </div>
+          </div>
+          <p>A hidden terminal window for running your own ADB commands on the connected Light Phone. Open it with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd> or <kbd>Ctrl</kbd>+<kbd>`</kbd> (<kbd>⌘</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd> / <kbd>⌘</kbd>+<kbd>`</kbd> on macOS). Some systems intercept the first shortcut, which is why the second exists. Before you can use it, you must read a warning and confirm you understand the risks — this happens every time it’s opened.</p>
+          <ul>
+            <li>Commands always run on the connected Light Phone. Type them <b>without</b> the leading <code>adb</code> or a <code>-s</code> device flag.</li>
+            <li>Type <code>shell</code> for an interactive shell on the phone. Type <code>exit</code> or press <kbd>Ctrl</kbd>+<kbd>D</kbd> to leave it.</li>
+            <li><kbd>Ctrl</kbd>+<kbd>C</kbd> or the <b>Stop</b> button stops a running command.</li>
+            <li>Every command you run is saved in a history panel. Click an entry, or use <kbd>↑</kbd>/<kbd>↓</kbd>, to reuse it.</li>
+          </ul>
+          <div class="codeblock">
+            <button class="copy" type="button">Copy</button>
+<pre><span class="c"># examples</span>
+shell getprop ro.product.model
+shell pm list packages -3
+logcat -d</pre>
+          </div>
+          <p><b>Known limitations:</b> full-screen programs such as <code>top</code> or <code>vi</code> won’t display correctly, and <kbd>Ctrl</kbd>+<kbd>C</kbd> ends the whole interactive shell session rather than just the current command.</p>
+        </section>
+
+        <!-- ───────── Reference ───────── -->
+        <section class="topic" id="updates">
+          <p class="group-label">Reference</p>
+          <h2>App updates</h2>
+          <p>Light Phone Manager can check GitHub for a new release when it starts and offer to download and install it; the app restarts on the new version when it’s done. Nothing is downloaded until you click <b>Update</b>.</p>
+          <p>In <b>Settings → Light Phone Manager</b> you can turn the automatic check off, check manually, or skip a particular version.</p>
+        </section>
+
+        <section class="topic" id="troubleshooting">
+          <h2>Troubleshooting</h2>
+
+          <h3>My phone isn’t detected</h3>
+          <ul>
+            <li>Make sure developer mode is on — see <a href="#phone-setup">Phone setup</a>.</li>
+            <li>Use a USB cable that carries data, and try a different port.</li>
+            <li>Unplug and replug the phone, or press <b>Refresh</b>.</li>
+            <li>Unplug any other Android devices — only one is supported at a time.</li>
+          </ul>
+
+          <h3>It says “Unauthorized”</h3>
+          <p>Look at the phone’s screen. It’s waiting for you to accept <b>“Allow USB debugging?”</b>. Accept it, and tick “Always allow from this computer”.</p>
+
+          <h3>macOS says the app can’t be opened</h3>
+          <p>See the <a href="#install-macos">macOS installation notes</a> for <b>Open Anyway</b>.</p>
+
+          <h3>Thumbnails are blank after my first backup</h3>
+          <p>They’re built in the background and fill in within a few seconds. Every run after that is instant.</p>
+
+          <h3>Uploaded music isn’t in my Light Account list yet</h3>
+          <p>Light’s servers need a moment to process new tracks. The app keeps checking and tells you when they’re ready. Tracks already in your account are skipped rather than uploaded again.</p>
+
+          <h3>The wrong APK was installed from a repo</h3>
+          <p>The first non-debug <code>.apk</code> in a release is used. If a project publishes several per release, download the right one yourself and drag it onto the window instead.</p>
+
+          <h3>The ADB terminal shortcut does nothing</h3>
+          <p>Your operating system may be capturing <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd>. Use <kbd>Ctrl</kbd>+<kbd>`</kbd> (<kbd>⌘</kbd>+<kbd>`</kbd> on macOS) instead.</p>
+
+          <h3>Something else</h3>
+          <p>Check the <a href="https://github.com/greghare/light-phone-manager/issues" rel="noopener">issue tracker</a> on GitHub, and open a new issue if you can’t find it. Please include your operating system and the app version (<b>Settings → About</b>).</p>
+        </section>
+
+        <section class="topic" id="credits">
+          <h2>Credits &amp; licenses</h2>
+          <p>Light Phone Manager is free and open source. Its code lives at <a href="https://github.com/greghare/light-phone-manager" rel="noopener">github.com/greghare/light-phone-manager</a>, where you can also read the <a href="https://github.com/greghare/light-phone-manager/blob/main/DEVELOPER.md" rel="noopener">developer guide</a> if you’d like to build it from source.</p>
+          <ul>
+            <li><a href="https://github.com/garado/light" rel="noopener">Light CLI</a> by garado — the unofficial toolkit behind Light Account features (GPL-3.0, run as a separate process).</li>
+            <li><a href="https://github.com/Genymobile/scrcpy" rel="noopener">scrcpy</a> by Genymobile — screen mirroring (Apache License 2.0).</li>
+            <li>Android Debug Bridge (<code>adb</code>) from Google’s platform-tools.</li>
+            <li><a href="https://rsms.me/inter/" rel="noopener">Inter</a> by Rasmus Andersson — the typeface (SIL Open Font License).</li>
+          </ul>
+          <p>Light Phone Manager is an independent, community-built project. It isn’t made by, endorsed by or affiliated with Light. “Light Phone” is a trademark of its owner. It was made by <a href="https://greghare.me" rel="noopener">greghare.me</a>.</p>
+        </section>
+
+      </div>
+    </main>
+  </div>
+
+  <script src="../assets/js/site.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://greghare.github.io/light-phone-manager/sitemap.xml
