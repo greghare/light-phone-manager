@@ -49,10 +49,14 @@ const PY_MINOR = "3.11"; // site-packages dir on posix is lib/python<PY_MINOR>/s
 // they're missing at runtime (ModuleNotFoundError: No module named
 // 'backports' / 'importlib_metadata'). Listed explicitly here so they're
 // always included regardless of what's resolving it.
+// Same story one level down: importlib_metadata >= 10.2 itself depends on
+// `lazy-importer` under a `python_version < "3.15"` marker, so a build host
+// running Python 3.15+ drops it and login fails at runtime with
+// ModuleNotFoundError: No module named 'lazy_importer'.
 // 0.5.0 is the first release with `contacts` support (list/add/update/
 // delete/import/export — see light.js's contactsList and friends); 0.6.0 is
 // the latest as of this bump.
-const LIGHT_CLI_SPEC = ["light-phone-cli-tui==0.6.0", "backports.tarfile", "importlib_metadata"];
+const LIGHT_CLI_SPEC = ["light-phone-cli-tui==0.6.0", "backports.tarfile", "importlib_metadata", "lazy-importer"];
 
 // electron-builder platform key -> where to get a CPython for it, and which
 // wheel platform tag(s) match it on PyPI. One x86_64 build per OS, same as
